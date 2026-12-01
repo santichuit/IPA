@@ -15,22 +15,29 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** No-key scoreboard adapter, supplemented by per-match international listings. */
+/** No-key scoreboard adapter; international listings are loaded when a match is selected. */
 class SportsClient {
     private val internationalTv = InternationalTvClient()
 
+    @Synchronized fun enrich(match: LiveMatch): Pair<LiveMatch, String> {
+        val (matches, warning) = internationalTv.enrich(listOf(match))
+        return matches.single() to warning
+    }
+
     fun fetch(): SportsFeed {
         val dates = utcDates()
-        val pool = Executors.newFixedThreadPool(4)
+        val pool = Executors.newFixedThreadPool(6)
         val failures = mutableListOf<String>()
         val matches = try {
-            val jobs = SportsCatalog.competitions.flatMap { competition ->
-                dates.map { date -> competition to pool.submit(Callable {
+            val requests = SportsCatalog.competitions.flatMap { competition ->
+                dates.map { date -> competition to Callable {
                     request("https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.espnSlug}/scoreboard?dates=$date")
-                }) }
+                } }
             }
-            jobs.flatMap { (competition, job) ->
-                val json = runCatching { job.get(13, TimeUnit.SECONDS) }.getOrElse {
+            val jobs = pool.invokeAll(requests.map { it.second }, 25, TimeUnit.SECONDS)
+            requests.zip(jobs).flatMap { (request, job) ->
+                val competition = request.first
+                val json = runCatching { job.get() }.getOrElse {
                     failures += competition.name
                     null
                 }
@@ -39,14 +46,11 @@ class SportsClient {
         } finally { pool.shutdownNow() }
         if (matches.isEmpty() && failures.size == SportsCatalog.competitions.size * dates.size)
             throw IOException("Could not reach the free sports fixture source")
-        val (enriched, internationalWarning) = internationalTv.enrich(matches.distinctBy { it.id })
         val warning = buildList {
-            if (enriched.any { it.broadcastSource == "ESPN" })
-                add("Some matches have only ESPN listings; other countries may be missing")
-            if (internationalWarning.isNotBlank()) add(internationalWarning)
+            add("Select a match to load its international channels")
             if (failures.isNotEmpty()) add("${failures.distinct().size} competitions did not refresh")
         }.joinToString(" · ")
-        return SportsFeed(enriched, warning)
+        return SportsFeed(matches.distinctBy { it.id }, warning)
     }
 
     private fun utcDates(): List<String> {

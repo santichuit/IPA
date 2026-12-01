@@ -102,9 +102,15 @@ object SportsNames {
 
     fun country(value: String): String? {
         val normalized = normalize(value)
-        return countryAliases[normalized] ?: countryAliases.entries.firstOrNull { (alias, _) ->
-            alias.length > 3 && normalized.split(' ').windowed(alias.split(' ').size).any { it.joinToString(" ") == alias }
-        }?.value
+        countryAliases[normalized]?.let { return it }
+        val words = normalized.split(' ').filter(String::isNotBlank)
+        for (size in minOf(3, words.size) downTo 1) {
+            for (start in 0..words.size - size) {
+                val phrase = words.subList(start, start + size).joinToString(" ")
+                if (phrase.length > 3) countryAliases[phrase]?.let { return it }
+            }
+        }
+        return null
     }
 
     fun station(value: String): String {

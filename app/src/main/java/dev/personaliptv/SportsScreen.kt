@@ -128,7 +128,8 @@ private fun ChannelRow(matched: MatchedChannel, onChannel: (Channel) -> Unit, on
 fun SportsScreen(
     isTv: Boolean, games: List<SportsGame>, channels: List<Channel>, selectedId: String?,
     competitionId: String?, watchableOnly: Boolean,
-    preview: Channel?, previewUri: String?, loading: Boolean, error: String, warning: String, fetchedAt: Long,
+    preview: Channel?, previewUri: String?, loading: Boolean, listingLoadingId: String?,
+    error: String, warning: String, fetchedAt: Long,
     onSelect: (String) -> Unit, onCompetition: (String?) -> Unit,
     onWatchableOnly: (Boolean) -> Unit, onChannel: (Channel) -> Unit,
     onMap: (MatchBroadcast, Channel) -> Unit, onUnmap: (MatchBroadcast, Channel) -> Unit,
@@ -179,7 +180,7 @@ fun SportsScreen(
     }
     val visible = games.filter { (competitionId == null || it.match.competition.id == competitionId) &&
         (!watchableOnly || it.playableCount > 0) }
-    val selected = visible.firstOrNull { it.match.id == selectedId } ?: visible.firstOrNull()
+    val selected = visible.firstOrNull { it.match.id == selectedId }
     val matchListState = rememberLazyListState()
     LaunchedEffect(selected?.match?.id) {
         val position = visible.indexOfFirst { it.match.id == selected?.match?.id }
@@ -254,8 +255,15 @@ fun SportsScreen(
                             fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         if (selected != null) Text("Channel listings: ${selected.match.broadcastSource}",
                             color = sportsMuted, fontSize = 11.sp)
-                        Text("WATCH ON YOUR PLAYLIST", color = sportsAccent, fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                        if (selected?.match?.id == listingLoadingId)
+                            Text("Finding international channels…", color = sportsMuted, fontSize = 12.sp)
+                        if (selected == null) {
+                            Text("Select a match to see its channels", color = sportsMuted,
+                                modifier = Modifier.padding(top = 12.dp))
+                        } else {
+                            Text("WATCH ON YOUR PLAYLIST", color = sportsAccent, fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                        }
                         if (selected != null && !selected.match.broadcastsAvailable)
                             Text("Broadcast lookup unavailable. Refresh to retry.", color = Color(0xFFFFD875))
                         else if (selected != null && selected.confirmedChannels.isEmpty())
@@ -322,6 +330,8 @@ fun SportsScreen(
                         item(key = "${game.match.id}:source") {
                             Text("WATCH ON YOUR PLAYLIST · ${game.match.broadcastSource}", color = sportsAccent,
                                 fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            if (game.match.id == listingLoadingId)
+                                Text("Finding international channels…", color = sportsMuted, fontSize = 12.sp)
                         }
                         item(key = "${game.match.id}:status") {
                             if (!game.match.broadcastsAvailable) Text("Broadcast lookup unavailable", color = Color(0xFFFFD875))
