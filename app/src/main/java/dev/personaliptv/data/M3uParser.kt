@@ -1,0 +1,69 @@
+package dev.personaliptv.data
+
+import java.io.BufferedReader
+import java.net.URI
+import java.security.MessageDigest
+
+/** Streaming parser. Never includes source URLs in exceptions or logs. */
+object M3uParser {
+    private val attribute = Regex("([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s]+))")
+    private val allowedHeaders = setOf("user-agent", "referer", "origin")
+    const val MAX_CHANNELS = 100_000
+
+    fun parse(reader: BufferedReader, playlistKey: String): List<Channel> {
+        val channels = ArrayList<Channel>()
+        val seen = HashMap<String, Int>()
+        var info: Map<String, String>? = null
+        var title = ""
+        var headerOverrides = emptyMap<String, String>()
+        reader.useLines { lines ->
+            lines.forEach { raw ->
+                val line = raw.trim().removePrefix("\uFEFF")
+                when {
+                    line.startsWith("#EXTINF:", true) -> {
+                        val comma = line.indexOf(',')
+                        val metadata = if (comma < 0) line else line.substring(0, comma)
+                        info = attribute.findAll(metadata).associate { match ->
+                            match.groupValues[1].lowercase() to match.groupValues.drop(2).firstOrNull { it.isNotEmpty() }.orEmpty()
+                        }
+                        title = if (comma < 0) "" else line.substring(comma + 1).trim()
+                        headerOverrides = emptyMap()
+                    }
+                    line.startsWith("#EXTVLCOPT:", true) && info != null -> {
+                        val option = line.substringAfter(':').split('=', limit = 2)
+                        if (option.size == 2 && option[0].lowercase() in setOf("http-user-agent", "http-referrer")) {
+                            val key = if (option[0].equals("http-referrer", true)) "Referer" else "User-Agent"
+                            headerOverrides = headerOverrides + (key to option[1])
+                        }
+                    }
+                    line.isNotBlank() && !line.startsWith('#') && info != null -> {
+                        val stream = line.substringBefore('|')
+                        val scheme = runCatching { URI(stream).scheme?.lowercase() }.getOrNull()
+                        if (scheme == "http" || scheme == "https") {
+                            val attrs = info!!
+                            val name = title.ifBlank { attrs["tvg-name"].orEmpty() }.ifBlank { "Unnamed channel" }.take(300)
+                            val group = attrs["group-title"].orEmpty().ifBlank { "Other" }.take(160)
+                            val tvgId = attrs["tvg-id"].orEmpty().take(300)
+                            val identity = if (tvgId.isNotBlank()) "id:$tvgId" else "name:$group/$name"
+                            val occurrence = seen.merge(identity, 1, Int::plus)!!
+                            val id = sha256("$playlistKey|$identity|$occurrence")
+                            val pipeHeaders = line.substringAfter('|', "").split('&').mapNotNull {
+                                val parts = it.split('=', limit = 2)
+                                if (parts.size != 2) null else parts[0] to parts[1]
+                            }.filter { it.first.lowercase() in allowedHeaders }.toMap()
+                            channels += Channel(id, name, group, tvgId, attrs["tvg-logo"].orEmpty().take(2048), stream,
+                                headerOverrides + pipeHeaders)
+                            require(channels.size <= MAX_CHANNELS) { "Playlist has too many channels" }
+                        }
+                        info = null
+                        headerOverrides = emptyMap()
+                    }
+                }
+            }
+        }
+        return channels
+    }
+
+    fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+}

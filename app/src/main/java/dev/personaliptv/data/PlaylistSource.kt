@@ -1,0 +1,54 @@
+package dev.personaliptv.data
+
+import android.content.Context
+import android.net.Uri
+import java.io.BufferedReader
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+object PlaylistSource {
+    const val MAX_BYTES = 24L * 1024 * 1024
+
+    fun read(context: Context, source: String): List<Channel> {
+        val uri = Uri.parse(source)
+        val stream = when (uri.scheme?.lowercase()) {
+            "content" -> context.contentResolver.openInputStream(uri) ?: error("Cannot open playlist")
+            "http", "https" -> {
+                val connection = URL(source).openConnection() as HttpURLConnection
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 20_000
+                connection.instanceFollowRedirects = true
+                if (connection.responseCode !in 200..299) {
+                    connection.disconnect()
+                    error("Playlist download failed (HTTP ${connection.responseCode})")
+                }
+                connection.inputStream
+            }
+            else -> error("Select an M3U file or enter an HTTP(S) URL")
+        }
+        return stream.use { input ->
+            val bounded = BoundedInputStream(input, MAX_BYTES)
+            val reader = BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), 64 * 1024)
+            val identity = if (uri.scheme == "http" || uri.scheme == "https")
+                "${uri.scheme}://${uri.host}${uri.path}" else source
+            M3uParser.parse(reader, M3uParser.sha256(identity))
+        }
+    }
+}
+
+open class BoundedInputStream(private val source: InputStream, private val limit: Long) : InputStream() {
+    private var count = 0L
+    override fun read(): Int {
+        val value = source.read()
+        if (value >= 0 && ++count > limit) error("Input exceeds size limit")
+        return value
+    }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val n = source.read(buffer, offset, minOf(length, (limit - count + 1).coerceAtLeast(1).toInt()))
+        if (n > 0 && (count + n).also { count = it } > limit) error("Input exceeds size limit")
+        return n
+    }
+    override fun close() = source.close()
+}

@@ -1,0 +1,14 @@
+.gradle/
+.idea/
+**/build/
+local.properties
+*.iml
+*.keystore
+*.jks
+*.m3u
+*.m3u8
+*.xmltv
+*.apk
+/list.txt
+/sentry.txt
+/sentry.properties

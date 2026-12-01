@@ -1,0 +1,1123 @@
+package dev.personaliptv
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.documentfile.provider.DocumentFile
+import androidx.core.content.FileProvider
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import androidx.compose.material3.Button as MobileButton
+import androidx.compose.material3.MaterialTheme as MobileMaterialTheme
+import androidx.compose.material3.Text as MobileText
+import androidx.compose.material3.darkColorScheme
+import androidx.tv.material3.Button as TvButton
+import androidx.tv.material3.MaterialTheme as TvMaterialTheme
+import androidx.tv.material3.Text as TvText
+import dev.personaliptv.data.AppDatabase
+import dev.personaliptv.data.Channel
+import dev.personaliptv.data.FavoriteNavigator
+import dev.personaliptv.data.LiveMatch
+import dev.personaliptv.data.MatchBroadcast
+import dev.personaliptv.data.PlaylistSource
+import dev.personaliptv.data.Recording
+import dev.personaliptv.data.SportsClient
+import dev.personaliptv.data.SportsGame
+import dev.personaliptv.data.SportsMatcher
+import dev.personaliptv.data.XtreamSource
+import dev.personaliptv.dvr.RecordingRuntime
+import dev.personaliptv.dvr.RecordingService
+import java.text.DateFormat
+import java.util.Date
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+
+private val LocalIsTv = staticCompositionLocalOf { true }
+
+@Composable
+private fun Button(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    if (LocalIsTv.current) TvButton(onClick = onClick, modifier = modifier, enabled = enabled) { content() }
+    else MobileButton(onClick = onClick, modifier = modifier, enabled = enabled) { content() }
+}
+
+@Composable
+private fun Text(text: String, color: Color = Color.Unspecified, fontSize: TextUnit = TextUnit.Unspecified, maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip) {
+    if (LocalIsTv.current) TvText(text, color = color, fontSize = fontSize, maxLines = maxLines, overflow = overflow)
+    else MobileText(text, color = color, fontSize = fontSize, maxLines = maxLines, overflow = overflow)
+}
+
+@Composable
+private fun PlayerAction(icon: String, label: String, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier.onFocusChanged { state -> focused = state.isFocused; if (state.isFocused) onFocus() }
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color(0xFF89E7E4) else Color(0x775D829D), shape)
+            .clip(shape)
+            .background(if (focused) Color(0xFF285C70) else Color(0xCC102132))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(icon, color = if (focused) Color(0xFF94F0E9) else Color.White, fontSize = 18.sp)
+        Text(label, color = Color.White, fontSize = 13.sp)
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private lateinit var db: AppDatabase
+    private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    private var channels by mutableStateOf<List<Channel>>(emptyList())
+    private var recordings by mutableStateOf<List<Recording>>(emptyList())
+    private var screen by mutableStateOf("Home")
+    private var selectedChannel by mutableStateOf<Channel?>(null)
+    private var previewChannel by mutableStateOf<Channel?>(null)
+    private var selectedRecording by mutableStateOf<Recording?>(null)
+    private var sourceInput by mutableStateOf("")
+    private var xtreamServer by mutableStateOf("")
+    private var xtreamUsername by mutableStateOf("")
+    private var xtreamPassword by mutableStateOf("")
+    private var playlistName by mutableStateOf("")
+    private var query by mutableStateOf("")
+    private var group by mutableStateOf("All")
+    private var fullScreen by mutableStateOf(false)
+    private var showDiagnostics by mutableStateOf(false)
+    private var showLogs by mutableStateOf(false)
+    private var bufferPreset by mutableStateOf(BufferPreset.BALANCED)
+    private var autoReconnect by mutableStateOf(true)
+    private var logs by mutableStateOf<List<String>>(emptyList())
+    private var availableUpdate by mutableStateOf<AppUpdate?>(null)
+    private var updateStatus by mutableStateOf("")
+    private var updateChecking by mutableStateOf(false)
+    private var updateDownloading by mutableStateOf(false)
+    private var downloadedUpdate by mutableStateOf<File?>(null)
+    private val sportsClient = SportsClient()
+    private var sportsMatches by mutableStateOf<List<LiveMatch>>(emptyList())
+    private var sportsGames by mutableStateOf<List<SportsGame>>(emptyList())
+    private var sportsAliases by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    private var sportsSelectedId by mutableStateOf<String?>(null)
+    private var sportsCompetitionId by mutableStateOf<String?>(null)
+    private var sportsWatchableOnly by mutableStateOf(false)
+    private var sportsLoading by mutableStateOf(false)
+    private var sportsError by mutableStateOf("")
+    private var sportsWarning by mutableStateOf("")
+    private var sportsFetchedAt by mutableStateOf(0L)
+    private var message by mutableStateOf("")
+    private var loading by mutableStateOf(false)
+    private var waitingForRelay by mutableStateOf(false)
+    private var confirmDelete by mutableStateOf<Recording?>(null)
+    private var activePlayer: ExoPlayer? = null
+    private var previewPlayer: ExoPlayer? = null
+    private var pendingRecord: Channel? = null
+    private var playbackSessionId = UUID.randomUUID().toString()
+
+    private val pickPlaylist = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                .onSuccess { importPlaylist(uri.toString()) }
+                .onFailure { message = "This file provider cannot keep playlist access" }
+        }
+    }
+    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+                .onSuccess {
+                    prefs.edit().putString("tree", uri.toString()).apply()
+                    message = "Recording folder selected"
+                }.onFailure { message = "This folder provider cannot keep write access" }
+        }
+    }
+    private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val channel = pendingRecord
+        pendingRecord = null
+        if (granted && channel != null) startRecording(channel)
+        else message = "Notification permission is required to show recording status"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        db = AppDatabase(this)
+        if (RecordingRuntime.channelId == null) db.reconcile()
+        sourceInput = prefs.getString("playlist", "").orEmpty()
+        xtreamServer = prefs.getString("xtream_server", "").orEmpty()
+        xtreamUsername = prefs.getString("xtream_username", "").orEmpty()
+        xtreamPassword = prefs.getString("xtream_password", "").orEmpty()
+        playlistName = prefs.getString("profile_name", "").orEmpty()
+        bufferPreset = BufferPreset.from(prefs.getString("buffer_preset", null))
+        autoReconnect = prefs.getBoolean("auto_reconnect", true)
+        prefs.edit().remove("sports_api_key").apply()
+        sportsAliases = runCatching {
+            val saved = JSONObject(prefs.getString("sports_aliases", "{}").orEmpty())
+            saved.keys().asSequence().take(1000).associateWith { key ->
+                val array = saved.optJSONArray(key) ?: JSONArray()
+                (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }.toSet()
+            }
+        }.getOrDefault(emptyMap())
+        logs = runCatching {
+            val saved = JSONArray(prefs.getString("playback_log", "[]"))
+            (0 until saved.length()).map { saved.getString(it) }
+        }.getOrDefault(emptyList())
+        refreshLists()
+        logEvent("App started")
+        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        setContent {
+            CompositionLocalProvider(LocalIsTv provides isTv) {
+                if (isTv) TvMaterialTheme { AppScreen() }
+                else MobileMaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65D6D1))) { AppScreen() }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::db.isInitialized) refreshLists()
+        if (::db.isInitialized && System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6 * 60 * 60 * 1000L)
+            checkForUpdates(silent = true)
+    }
+
+    private fun checkForUpdates(silent: Boolean = false) {
+        if (updateChecking || updateDownloading) return
+        updateChecking = true
+        if (!silent) updateStatus = "Checking for updates…"
+        prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply()
+        Thread {
+            val result = runCatching { UpdateClient.check(BuildConfig.UPDATE_MANIFEST_URL, packageName, BuildConfig.VERSION_CODE.toLong()) }
+            runOnUiThread {
+                updateChecking = false
+                result.onSuccess { update ->
+                    availableUpdate = update
+                    updateStatus = if (update == null) "You have the latest version" else "Version ${update.versionName} is available"
+                }.onFailure { if (!silent) updateStatus = "Could not check the update server" }
+            }
+        }.start()
+    }
+
+    private fun downloadUpdate() {
+        val update = availableUpdate ?: return
+        if (updateDownloading) return
+        updateDownloading = true
+        downloadedUpdate = null
+        updateStatus = "Downloading update…"
+        Thread {
+            val onProgress: (Int) -> Unit = { percent ->
+                runOnUiThread { updateStatus = "Downloading update… $percent%" }
+            }
+            val onStage: (UpdateStage) -> Unit = { stage ->
+                if (stage != UpdateStage.DOWNLOADING) runOnUiThread {
+                    updateStatus = when (stage) {
+                        UpdateStage.CONNECTING -> "Connecting to update download…"
+                        UpdateStage.VERIFYING_SIZE -> "Checking APK size…"
+                        UpdateStage.VERIFYING_CHECKSUM -> "Checking APK checksum…"
+                        UpdateStage.VERIFYING_PACKAGE -> "Checking APK signature…"
+                        UpdateStage.SAVING -> "Saving verified APK…"
+                        else -> updateStatus
+                    }
+                }
+            }
+            var result = runCatching { UpdateClient.download(this, update, onProgress, onStage) }
+            val firstFailure = result.exceptionOrNull() as? UpdateDownloadException
+            if (firstFailure?.stage == UpdateStage.CONNECTING || firstFailure?.stage == UpdateStage.DOWNLOADING) {
+                runOnUiThread { updateStatus = "Download interrupted; retrying once…" }
+                Thread.sleep(1_000)
+                result = runCatching { UpdateClient.download(this, update, onProgress, onStage) }
+            }
+            runOnUiThread {
+                updateDownloading = false
+                result.onSuccess {
+                    downloadedUpdate = it
+                    updateStatus = "Update verified. Android will ask you to install it."
+                    installDownloadedUpdate()
+                }.onFailure { error ->
+                    val failure = error as? UpdateDownloadException
+                    updateStatus = failure?.stage?.failureMessage ?: "Update failed. Try again or download the APK from GitHub."
+                    if (failure != null) logEvent("Update failed: ${failure.stage.name}")
+                }
+            }
+        }.start()
+    }
+
+    private fun installDownloadedUpdate() {
+        val file = downloadedUpdate?.takeIf { it.exists() } ?: return
+        if (!packageManager.canRequestPackageInstalls()) {
+            updateStatus = "Allow installs from this app, then tap Install downloaded update."
+            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+                .onFailure { updateStatus = "Open Android settings and allow installs from Personal IPTV" }
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { updateStatus = "Could not open Android's package installer" }
+    }
+
+    private fun logEvent(event: String) {
+        // Callers pass only fixed labels or Media3 error codes. Never store stream URLs or exception messages.
+        val entry = "${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())}  $event"
+        logs = (logs + entry).takeLast(200)
+        prefs.edit().putString("playback_log", JSONArray(logs).toString()).apply()
+        runCatching { PlaybackTelemetry.send(event, playbackSessionId, bufferPreset) }
+    }
+
+    private fun updateImmersiveMode(enabled: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enabled) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun refreshLists() {
+        Thread {
+            val loadedChannels = db.channels()
+            val loadedRecordings = db.recordings()
+            runOnUiThread {
+                channels = loadedChannels
+                recordings = loadedRecordings
+                if (loadedChannels.isEmpty() && screen == "Home") screen = "Login"
+            }
+        }.start()
+    }
+
+    private fun refreshSports() {
+        if (sportsLoading) return
+        sportsLoading = true
+        sportsError = ""
+        val channelSnapshot = channels
+        val aliasSnapshot = sportsAliases
+        Thread {
+            val result = runCatching {
+                val feed = sportsClient.fetch()
+                feed to SportsMatcher.resolve(feed.matches, channelSnapshot, aliasSnapshot)
+            }
+            runOnUiThread {
+                sportsLoading = false
+                result.onSuccess { (feed, games) ->
+                    sportsMatches = feed.matches
+                    sportsGames = games
+                    sportsWarning = feed.warning
+                    sportsFetchedAt = System.currentTimeMillis()
+                    if (sportsSelectedId == null || games.none { game -> game.match.id == sportsSelectedId })
+                        sportsSelectedId = games.firstOrNull()?.match?.id
+                }.onFailure {
+                    sportsError = (it as? java.io.IOException)?.message ?: "Could not load live sports data"
+                }
+            }
+        }.start()
+    }
+
+    private fun updateSportsAlias(broadcast: MatchBroadcast, channel: Channel, add: Boolean) {
+        val key = SportsMatcher.broadcastKey(broadcast)
+        val values = sportsAliases[key].orEmpty().let { if (add) it + channel.id else it - channel.id }
+        sportsAliases = if (values.isEmpty()) sportsAliases - key else sportsAliases + (key to values)
+        val saved = JSONObject()
+        sportsAliases.forEach { (name, ids) -> saved.put(name, JSONArray(ids.toList())) }
+        prefs.edit().putString("sports_aliases", saved.toString()).apply()
+        val matches = sportsMatches
+        val channelSnapshot = channels
+        val aliases = sportsAliases
+        Thread {
+            val resolved = SportsMatcher.resolve(matches, channelSnapshot, aliases)
+            runOnUiThread { if (sportsAliases === aliases && sportsMatches === matches) sportsGames = resolved }
+        }.start()
+    }
+
+    private fun importPlaylist(source: String) {
+        if (loading) return
+        loading = true
+        message = "Importing playlist…"
+        Thread {
+            val result = runCatching {
+                val channels = runCatching { PlaylistSource.read(this, source).also { require(it.isNotEmpty()) { "Playlist has no supported channels" } } }.getOrElse { cause ->
+                    val login = XtreamSource.fromM3uUrl(source) ?: throw cause
+                    XtreamSource.read(login)
+                }
+                require(channels.isNotEmpty()) { "Provider returned no live channels" }
+                db.replaceChannels(channels)
+                channels
+            }
+            runOnUiThread {
+                loading = false
+                result.onSuccess {
+                    prefs.edit().putString("playlist", source)
+                        .putString("profile_name", playlistName.ifBlank { "My Playlist" }).apply()
+                    sourceInput = source
+                    message = "Imported ${it.size} channels"
+                    refreshLists()
+                    screen = "Live TV"
+                }.onFailure { message = if (it is java.io.IOException) "Playlist download or read failed" else it.message?.replace(Regex("https?://\\S+"), "[source]") ?: "Playlist import failed" }
+            }
+        }.start()
+    }
+
+    private fun importXtream() {
+        if (loading) return
+        val login = runCatching { XtreamSource.Login(xtreamServer, xtreamUsername, xtreamPassword).normalized() }
+            .getOrElse { message = it.message ?: "Invalid server or login"; return }
+        loading = true
+        message = "Importing live channels…"
+        Thread {
+            val result = runCatching { XtreamSource.read(login).also {
+                require(it.isNotEmpty()) { "Provider returned no live channels" }
+                db.replaceChannels(it)
+            } }
+            runOnUiThread {
+                loading = false
+                result.onSuccess {
+                    prefs.edit().putString("xtream_server", login.server)
+                        .putString("xtream_username", login.username)
+                        .putString("xtream_password", login.password)
+                        .putString("profile_name", playlistName.ifBlank { "My Playlist" })
+                        .remove("playlist").apply()
+                    sourceInput = ""
+                    xtreamServer = login.server
+                    message = "Imported ${it.size} live channels"
+                    refreshLists()
+                    screen = "Live TV"
+                }.onFailure {
+                    message = if (it is java.io.IOException) "Provider download failed"
+                        else it.message?.replace(Regex("https?://\\S+"), "[source]") ?: "Xtream import failed"
+                }
+            }
+        }.start()
+    }
+
+    private fun startRecording(channel: Channel) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingRecord = channel
+            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        val tree = prefs.getString("tree", null)
+        if (tree == null) { message = "Select a recording folder in Settings"; return }
+        if (RecordingRuntime.channelId != null) { message = "Stop the current recording first"; return }
+        if (channel.url.substringBefore('?').endsWith(".m3u8", true)) {
+            message = "HLS recording is not supported yet; direct MPEG-TS only"
+            return
+        }
+        activePlayer?.stop()
+        activePlayer?.clearMediaItems()
+        waitingForRelay = true
+        RecordingRuntime.status = "Starting recording"
+        val intent = Intent(this, RecordingService::class.java).setAction(RecordingService.ACTION_START)
+            .putExtra(RecordingService.EXTRA_ID, channel.id)
+            .putExtra(RecordingService.EXTRA_NAME, channel.name)
+            .putExtra(RecordingService.EXTRA_URL, channel.url)
+            .putExtra(RecordingService.EXTRA_TREE, tree)
+            .putExtra(RecordingService.EXTRA_HEADERS, HashMap(channel.headers))
+        try { startForegroundService(intent) } catch (e: Exception) {
+            waitingForRelay = false
+            message = e.message ?: "Could not start recorder"
+        }
+    }
+
+    private fun stopRecording() {
+        startService(Intent(this, RecordingService::class.java).setAction(RecordingService.ACTION_STOP))
+        message = "Stopping recording…"
+    }
+
+    @Composable
+    private fun AppScreen() {
+        val isTv = LocalIsTv.current
+        val compact = !isTv && LocalConfiguration.current.screenWidthDp < 600
+        val activeId = RecordingRuntime.channelId
+        val relayUrl = RecordingRuntime.relayUrl
+        val recordingStatus = RecordingRuntime.status
+        DisposableEffect(fullScreen) {
+            updateImmersiveMode(fullScreen)
+            onDispose { if (fullScreen) updateImmersiveMode(false) }
+        }
+        LaunchedEffect(recordingStatus) {
+            if (recordingStatus == "Idle" || (recordingStatus != "Starting recording" && !recordingStatus.startsWith("Recording "))) {
+                refreshLists()
+            }
+            if (waitingForRelay && recordingStatus != "Starting recording" && activeId == null) {
+                waitingForRelay = false
+                if (recordingStatus != "Idle") message = recordingStatus
+            } else if (recordingStatus != "Idle" && recordingStatus != "Starting recording" && !recordingStatus.startsWith("Recording ")) {
+                message = recordingStatus
+            }
+        }
+        LaunchedEffect(screen, selectedChannel) {
+            if (screen == "Sports" && selectedChannel == null) {
+                while (true) {
+                    if (System.currentTimeMillis() - sportsFetchedAt > 5 * 60 * 1000L) refreshSports()
+                    delay(60_000)
+                }
+            }
+        }
+        BackHandler(fullScreen || selectedChannel != null || selectedRecording != null || confirmDelete != null || screen != "Home") {
+            when {
+                fullScreen -> fullScreen = false
+                confirmDelete != null -> confirmDelete = null
+                selectedChannel != null -> { selectedChannel = null; waitingForRelay = false; showDiagnostics = false }
+                selectedRecording != null -> selectedRecording = null
+                else -> screen = "Home"
+            }
+        }
+        val destinations = listOf("Home", "Live TV", "Favorites", "Sports", "Recordings", "Settings")
+        val browsing = selectedChannel == null && selectedRecording == null
+        Column(Modifier.fillMaxSize().background(Color(0xFF060B1C))
+            .padding(if (fullScreen || selectedChannel != null || screen == "Home" || screen == "Login" || (isTv && browsing && (screen == "Live TV" || screen == "Favorites"))) 0.dp else if (compact) 10.dp else 20.dp)) {
+                if (!fullScreen && selectedChannel == null && (selectedRecording != null ||
+                    screen == "Recordings" || screen == "Settings" || (!isTv && screen != "Home"))) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isTv && browsing) Button(onClick = { screen = "Home" }) { Text("‹ Home") }
+                        Text(if (browsing) screen else "Now playing", color = Color.White, fontSize = if (compact) 22.sp else 28.sp)
+                        Spacer(Modifier.weight(1f))
+                        if (activeId != null && !isTv) Button(onClick = { stopRecording() }) { Text("● REC") }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (message.isNotBlank()) Text(message, color = Color(0xFFFFD166), fontSize = 15.sp)
+                    Spacer(Modifier.height(8.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                when {
+                screen == "Login" && browsing -> SmartersLoginScreen(isTv, playlistName, { playlistName = it },
+                    xtreamServer, { xtreamServer = it }, xtreamUsername, { xtreamUsername = it },
+                    xtreamPassword, { xtreamPassword = it }, sourceInput, { sourceInput = it }, loading, message,
+                    onAddUser = { importXtream() }, onImportUrl = { importPlaylist(sourceInput.trim()) },
+                    onPickFile = { pickPlaylist.launch(arrayOf("*/*")) })
+                selectedRecording != null -> {
+                    val record = selectedRecording!!
+                    val root = remember(record.id) { DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(record.treeUri)) }
+                    val index = runCatching { root?.findFile("Recordings")?.findFile(record.id)?.findFile("index.m3u8") }.getOrNull()
+                    if (index == null) Text("Recording media is unavailable. Reconnect the storage device.", color = Color.White)
+                    else PlayerScreen(index.uri.toString(), emptyMap(), true, record.channelName, compact, fullScreen, onBack = {
+                        selectedRecording = null
+                    })
+                }
+                selectedChannel != null -> {
+                    val channel = selectedChannel!!
+                    val playRelay = activeId == channel.id || waitingForRelay
+                    val uri = if (playRelay) relayUrl.orEmpty() else channel.url
+                    PlayerScreen(uri, if (playRelay) emptyMap() else channel.headers, false, channel.name, compact, fullScreen, {
+                        selectedChannel = null
+                        previewChannel = null
+                        fullScreen = false
+                        waitingForRelay = false
+                        showDiagnostics = false
+                    }, channel)
+                }
+                screen == "Home" -> SmartersDashboard(isTv, playlistName.ifBlank { "My Playlist" }, channels.size, channels.count { it.favorite }, recordings.size,
+                    updateVersion = availableUpdate?.versionName, onUpdate = { screen = "Settings" },
+                    onLive = { screen = "Live TV"; group = "All" },
+                    onFavorites = { screen = "Favorites"; group = "All" },
+                    onSports = { screen = "Sports"; previewChannel = null; refreshSports() },
+                    onRecordings = { screen = "Recordings"; refreshLists() },
+                    onSettings = { screen = "Settings" })
+                screen == "Live TV" || screen == "Favorites" -> LiveList(screen == "Favorites")
+                screen == "Sports" -> SportsScreen(isTv, sportsGames, channels, sportsSelectedId,
+                    sportsCompetitionId, sportsWatchableOnly,
+                    previewChannel, previewChannel?.let { selected ->
+                        when (RecordingRuntime.channelId) {
+                            null -> selected.url
+                            selected.id -> RecordingRuntime.relayUrl
+                            else -> null
+                        }
+                    }, sportsLoading, sportsError, sportsWarning, sportsFetchedAt,
+                    onSelect = { sportsSelectedId = it; previewChannel = null },
+                    onCompetition = { sportsCompetitionId = it; previewChannel = null },
+                    onWatchableOnly = { sportsWatchableOnly = it; previewChannel = null },
+                    onChannel = { if (isTv) previewChannel = it else openChannel(it, true) },
+                    onMap = { broadcast, channel -> updateSportsAlias(broadcast, channel, true) },
+                    onUnmap = { broadcast, channel -> updateSportsAlias(broadcast, channel, false) },
+                    onExpand = { previewChannel?.let { channel -> openChannel(channel, true) } },
+                    onPreviewPlayer = { previewPlayer = it }, onRefresh = { refreshSports() },
+                    onSettings = { screen = "Settings" }, onHome = { previewChannel = null; screen = "Home" })
+                screen == "Recordings" -> RecordingList()
+                else -> SettingsScreen()
+                }
+                }
+                if (!isTv && browsing && !fullScreen && screen != "Login") {
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(destinations) { tab -> Button(onClick = { screen = tab; group = "All"; if (tab == "Recordings") refreshLists(); if (tab == "Sports") refreshSports() }, modifier = Modifier.width(76.dp)) {
+                            Text(when (tab) { "Home" -> "⌂"; "Live TV" -> "Live"; "Favorites" -> "★"; "Sports" -> "⚽"; "Recordings" -> "DVR"; else -> "⚙" }, fontSize = 12.sp)
+                        } }
+                    }
+                }
+        }
+    }
+
+    private fun changeChannel(direction: Int) {
+        val current = selectedChannel ?: return
+        val next = FavoriteNavigator.next(channels, current.id, direction)
+        if (next == null) {
+            Toast.makeText(this, "Add a favorite channel to use Previous and Next", Toast.LENGTH_SHORT).show()
+            return
+        }
+        openChannel(next, fullScreen)
+    }
+
+    private fun openChannel(channel: Channel, immersive: Boolean = true) {
+        if (RecordingRuntime.channelId != null && RecordingRuntime.channelId != channel.id) {
+            message = "Stop the current recording before changing channels"
+            return
+        }
+        previewPlayer?.stop()
+        if (selectedChannel?.id != channel.id) playbackSessionId = UUID.randomUUID().toString()
+        selectedChannel = channel
+        waitingForRelay = RecordingRuntime.channelId == channel.id
+        fullScreen = immersive
+    }
+
+    private fun toggleFavorite(channel: Channel) {
+        val newValue = !channel.favorite
+        db.favorite(channel.id, newValue)
+        channels = channels.map { if (it.id == channel.id) it.copy(favorite = newValue) else it }
+        if (previewChannel?.id == channel.id) previewChannel = channel.copy(favorite = newValue)
+        if (selectedChannel?.id == channel.id) selectedChannel = channel.copy(favorite = newValue)
+    }
+
+    @Composable
+    private fun LiveList(favorites: Boolean) {
+        if (channels.isEmpty()) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Import an M3U playlist or server login to get started.", color = Color.White)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { screen = "Settings" }) { Text("Open Settings") }
+            }
+            return
+        }
+        if (LocalIsTv.current) SmartersTvGuide(channels, favorites, query, { query = it }, group,
+            { group = it; previewChannel = null }, previewChannel, { previewChannel = it },
+            previewChannel?.let { selected ->
+                when (RecordingRuntime.channelId) {
+                    null -> selected.url
+                    selected.id -> RecordingRuntime.relayUrl
+                    else -> null
+                }
+            },
+            { previewPlayer = it },
+            { channel, immersive -> openChannel(channel, immersive) }, { toggleFavorite(it) }, { screen = "Home" })
+        else SmartersPhoneGuide(channels, favorites, query, { query = it }, group,
+            { group = it }, { openChannel(it, false) }, { toggleFavorite(it) })
+    }
+
+    @Composable
+    private fun ColumnScope.RecordingList() {
+        val record = confirmDelete
+        if (record != null) {
+            Text("Delete ${record.channelName} recording?", color = Color.White)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = {
+                    val folder = DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(record.treeUri))
+                        ?.findFile("Recordings")?.findFile(record.id)
+                    if (folder?.delete() == true) { db.deleteRecording(record.id); refreshLists(); message = "Recording deleted" }
+                    else message = "Could not delete recording from storage"
+                    confirmDelete = null
+                }) { Text("Delete recording") }
+                Button(onClick = { confirmDelete = null }) { Text("Cancel") }
+            }
+            return
+        }
+        if (recordings.isEmpty()) Text("No recordings yet. Start a recording from a live channel.", color = Color.LightGray)
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(recordings, key = { it.id }) { item ->
+                Column(Modifier.fillMaxWidth().background(Color(0xFF14243C), RoundedCornerShape(7.dp)).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(item.channelName, color = Color.White, fontSize = 19.sp)
+                    Text("${DateFormat.getDateTimeInstance().format(Date(item.startedAt))}  ·  ${item.status}  ·  ${item.bytes / 1_000_000} MB", color = Color.LightGray)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { selectedRecording = item }) { Text("▶ Play") }
+                        if (item.status != "RECORDING") Button(onClick = { confirmDelete = item }) { Text("Delete") }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+        Column(Modifier.fillMaxWidth().background(Color(0xFF14243C), RoundedCornerShape(7.dp)).padding(16.dp)) {
+            Text(title, color = Color.White, fontSize = 21.sp)
+            Spacer(Modifier.height(10.dp))
+            content()
+        }
+    }
+
+    @Composable
+    private fun SettingsScreen() {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingsCard("App updates") {
+                Text("Installed version ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
+                if (updateStatus.isNotBlank()) Text(updateStatus, color = Color(0xFFFFEB91))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { checkForUpdates() }, enabled = !updateChecking && !updateDownloading) { Text("Check for updates") }
+                    if (availableUpdate != null) Button(onClick = { downloadUpdate() }, enabled = !updateDownloading) { Text("Download and install") }
+                    availableUpdate?.let { available -> Button(onClick = {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.apkUrl))) }
+                            .onFailure { updateStatus = "Could not open a browser for the APK" }
+                    }) { Text("Open APK in browser") } }
+                    if (downloadedUpdate != null) Button(onClick = { installDownloadedUpdate() }) { Text("Install downloaded update") }
+                }
+                Text("The app checks when opened. Android may ask you to allow and confirm installation.", color = Color.LightGray)
+            }
+            SettingsCard("Playback") {
+            Text("Buffer size · ${bufferPreset.label}", color = Color.LightGray)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BufferPreset.entries.forEach { option -> Button(onClick = {
+                    bufferPreset = option
+                    prefs.edit().putString("buffer_preset", option.name).apply()
+                    logEvent("Buffer preset: ${option.name}")
+                }) { Text(if (option == bufferPreset) "● ${option.label}" else option.label) } }
+            }
+            Text("A larger target can smooth short drops but adds live delay. Stable targets 30–90s, but starts playback after 5s; the source may not deliver enough data to fill the target. Check actual buffer and incoming bytes in player diagnostics.", color = Color.LightGray)
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { autoReconnect = !autoReconnect; prefs.edit().putBoolean("auto_reconnect", autoReconnect).apply() }) {
+                Text(if (autoReconnect) "● Auto reconnect: On" else "Auto reconnect: Off")
+            }
+            Text("Retries temporary network failures up to five times. Authentication or decoder failures need manual action.", color = Color.LightGray)
+            }
+            SettingsCard("Playback logs") {
+            Text("Recent events stay on this device. Sanitized app and playback events go to Sentry with this device's public IP and anonymous client ID. URLs, credentials and exception messages are excluded.", color = Color.LightGray)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { showLogs = !showLogs }) { Text(if (showLogs) "Hide logs" else "Show logs (${logs.size})") }
+                Button(onClick = { logs = emptyList(); prefs.edit().remove("playback_log").apply() }) { Text("Clear logs") }
+                if (BuildConfig.SENTRY_DSN.isNotBlank()) Button(onClick = { logEvent("Telemetry test"); message = "Sentry test log queued" }) { Text("Send test log") }
+            }
+            if (showLogs) logs.asReversed().forEach { entry -> Text(entry, color = Color.LightGray, fontSize = 13.sp) }
+            }
+            SettingsCard("Sports data") {
+                Text("Sports uses ESPN fixtures and LiveSoccerTV's International TV listings when a match page is found. Listings may be incomplete or change; check uncertain channel matches before playing.",
+                    color = Color.LightGray)
+                Button(onClick = { refreshSports() }) { Text("Refresh live matches") }
+                Text("Covers ten major first divisions, Argentina, Israel, and UEFA club competitions. Broadcast names are matched to your playlist; a listing does not guarantee the stream is playing that game.",
+                    color = Color.LightGray)
+            }
+            SettingsCard("Playlist") {
+            Input(sourceInput, { sourceInput = it }, "https://…/playlist.m3u", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { importPlaylist(sourceInput.trim()) }, enabled = !loading) { Text(if (loading) "Importing…" else "Import URL / refresh") }
+                Button(onClick = { pickPlaylist.launch(arrayOf("*/*")) }) { Text("Choose M3U file") }
+            }
+            }
+            SettingsCard("Server login") {
+            Input(xtreamServer, { xtreamServer = it }, "http://server:port", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            Input(xtreamUsername, { xtreamUsername = it }, "Username", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            Input(xtreamPassword, { xtreamPassword = it }, "Password", Modifier.fillMaxWidth(), secret = true)
+            Spacer(Modifier.height(6.dp))
+            Button(onClick = { importXtream() }, enabled = !loading) { Text("Import live channels") }
+            }
+            SettingsCard("Recording folder") {
+            Text(if (prefs.contains("tree")) "Folder selected" else "No folder selected", color = Color.LightGray)
+            Button(onClick = { pickFolder.launch(null) }) { Text("Choose folder") }
+            Text("Recording supports unprotected HTTP MPEG-TS. HLS recording, EPG, scheduling and time shift are planned later.", color = Color.LightGray)
+            }
+        }
+    }
+
+    @Composable
+    private fun Input(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, secret: Boolean = false) {
+        Box(modifier.background(Color(0xFF25374F)).padding(12.dp)) {
+            if (value.isEmpty()) Text(hint, color = Color.Gray)
+            BasicTextField(value, onChange, textStyle = TextStyle(color = Color.White, fontSize = 18.sp), singleLine = true,
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                modifier = Modifier.fillMaxWidth())
+        }
+    }
+
+    @Composable
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun ColumnScope.PlayerScreen(uri: String, headers: Map<String, String>, isRecording: Boolean, title: String, compact: Boolean, immersive: Boolean, onBack: () -> Unit, channel: Channel? = null) {
+        if (!immersive && channel == null) Text(title, color = Color.White, fontSize = 22.sp)
+        if (uri.isBlank()) {
+            if (channel != null) WatchingLayout(channel, immersive) { modifier ->
+                Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) { Text("Connecting recorder…", color = Color.White) }
+            } else Box(if (immersive || !compact) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+                Text("Connecting recorder…", color = Color.White)
+            }
+        } else {
+            val context = LocalContext.current
+            val health = remember(uri, headers, bufferPreset) {
+                val source = when {
+                    isRecording -> PlaybackSource.LOCAL
+                    Uri.parse(uri).host in setOf("127.0.0.1", "localhost") -> PlaybackSource.RELAY
+                    else -> PlaybackSource.DIRECT
+                }
+                PlaybackHealthTracker(context, source)
+            }
+            val player = remember(uri, headers, bufferPreset, health) {
+                val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
+                    .setTransferListener(health.transferListener)
+                val data = DefaultDataSource.Factory(context, http)
+                val loadControl = DefaultLoadControl.Builder()
+                    .setBufferDurationsMsForStreaming(bufferPreset.minMs, bufferPreset.maxMs, bufferPreset.startMs, bufferPreset.rebufferMs)
+                    .setPrioritizeTimeOverSizeThresholds(true).build()
+                ExoPlayer.Builder(context).setLoadControl(loadControl)
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(data)).build()
+            }
+            var playbackError by remember(uri) { mutableStateOf("") }
+            var playbackState by remember(uri) { mutableStateOf("Connecting") }
+            var bufferEvents by remember(uri) { mutableIntStateOf(0) }
+            var bufferStartedAt by remember(uri) { mutableStateOf<Long?>(null) }
+            var lastBufferSeconds by remember(uri) { mutableIntStateOf(0) }
+            var bufferedSeconds by remember(uri) { mutableIntStateOf(0) }
+            var incomingKbps by remember(player) { mutableIntStateOf(0) }
+            var healthSnapshot by remember(player) { mutableStateOf<PlaybackHealthSnapshot?>(null) }
+            var retryAttempt by remember(uri) { mutableIntStateOf(0) }
+            var readySince by remember(uri) { mutableStateOf<Long?>(null) }
+            var stallReconnectPending by remember(uri) { mutableStateOf(false) }
+            var hasPlayed by remember(uri) { mutableStateOf(false) }
+            DisposableEffect(player, uri) {
+                activePlayer = player
+                val listener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(state: Int) {
+                        playbackState = when (state) {
+                            Player.STATE_BUFFERING -> "Buffering"
+                            Player.STATE_READY -> "Playing"
+                            Player.STATE_ENDED -> "Ended"
+                            else -> "Connecting"
+                        }
+                        if (state == Player.STATE_BUFFERING && bufferStartedAt == null) {
+                            bufferStartedAt = System.currentTimeMillis()
+                            if (hasPlayed) bufferEvents++
+                            logEvent(if (hasPlayed) "Playback buffering" else "Initial buffer")
+                            if (hasPlayed) logEvent(health.snapshot(player, incomingKbps).event("start"))
+                        }
+                        if (state == Player.STATE_READY) {
+                            val started = bufferStartedAt
+                            if (started != null) {
+                                val waitSeconds = ((System.currentTimeMillis() - started) / 1000).toInt()
+                                if (hasPlayed) lastBufferSeconds = waitSeconds
+                                logEvent(if (hasPlayed) "Playback resumed after ${waitSeconds}s" else "Playback started after ${waitSeconds}s")
+                                bufferStartedAt = null
+                            }
+                            if (readySince == null) readySince = System.currentTimeMillis()
+                            hasPlayed = true
+                            playbackError = ""
+                        } else readySince = null
+                    }
+                    override fun onPlayerError(error: PlaybackException) {
+                        playbackError = error.errorCodeName
+                        playbackState = "Error"
+                        logEvent("Playback error: ${error.errorCodeName}")
+                        logEvent(health.snapshot(player, incomingKbps).event("error"))
+                        val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                        val retryable = PlaybackRecovery.shouldRetry(error.errorCodeName, httpStatus)
+                        if (autoReconnect && retryable && retryAttempt < 5) retryAttempt++
+                    }
+                }
+                player.addListener(listener)
+                player.addAnalyticsListener(health.analyticsListener)
+                val mime = when {
+                    isRecording || Uri.parse(uri).path?.endsWith(".m3u8", true) == true -> MimeTypes.APPLICATION_M3U8
+                    uri.contains("127.0.0.1") -> MimeTypes.VIDEO_MP2T
+                    else -> null
+                }
+                player.setMediaItem(MediaItem.Builder().setUri(uri).apply { if (mime != null) setMimeType(mime) }.build())
+                player.prepare()
+                player.playWhenReady = true
+                onDispose {
+                    player.removeListener(listener)
+                    player.removeAnalyticsListener(health.analyticsListener)
+                    if (activePlayer === player) activePlayer = null
+                    player.release()
+                }
+            }
+            LaunchedEffect(player) {
+                val byteSamples = ArrayDeque<Pair<Long, Long>>()
+                while (true) {
+                    val now = SystemClock.elapsedRealtime()
+                    val totalBytes = health.totalBytes()
+                    byteSamples.addLast(now to totalBytes)
+                    while (byteSamples.size > 1 && now - byteSamples.first().first > 10_000) byteSamples.removeFirst()
+                    val oldest = byteSamples.first()
+                    incomingKbps = if (now == oldest.first) 0 else
+                        (((totalBytes - oldest.second) * 8) / (now - oldest.first)).toInt().coerceAtLeast(0)
+                    val snapshot = health.snapshot(player, incomingKbps)
+                    healthSnapshot = snapshot
+                    bufferedSeconds = snapshot.bufferedSeconds
+                    if (readySince != null && System.currentTimeMillis() - readySince!! > 30_000) retryAttempt = 0
+                    if (autoReconnect && playbackState == "Buffering" && bufferStartedAt != null &&
+                        System.currentTimeMillis() - bufferStartedAt!! > PlaybackRecovery.stallTimeoutMs(hasPlayed) && retryAttempt < 5) {
+                        bufferStartedAt = null
+                        stallReconnectPending = true
+                        retryAttempt++
+                        logEvent("Buffer stalled; reconnect requested")
+                        logEvent(health.snapshot(player, incomingKbps).event("stall"))
+                        player.stop()
+                    }
+                    delay(1_000)
+                }
+            }
+            LaunchedEffect(player, retryAttempt, stallReconnectPending) {
+                if (retryAttempt > 0 && (playbackError.isNotBlank() || stallReconnectPending)) {
+                    val waitSeconds = listOf(2, 4, 8, 16, 30)[retryAttempt - 1]
+                    playbackState = "Reconnecting in ${waitSeconds}s ($retryAttempt/5)"
+                    logEvent("Reconnect attempt $retryAttempt scheduled")
+                    delay(waitSeconds * 1_000L)
+                    playbackError = ""
+                    player.prepare()
+                    player.playWhenReady = true
+                    stallReconnectPending = false
+                }
+            }
+            var controlsVisible by remember(uri) { mutableStateOf(true) }
+            var paused by remember(uri) { mutableStateOf(false) }
+            var controlsTouched by remember(uri) { mutableIntStateOf(0) }
+            val videoFocus = remember(uri) { FocusRequester() }
+            val firstControlFocus = remember(uri) { FocusRequester() }
+            val isTv = LocalIsTv.current
+            val keepControls: () -> Unit = { controlsTouched += 1 }
+            var moreControls by remember(uri) { mutableStateOf(false) }
+            LaunchedEffect(uri, controlsVisible, controlsTouched, immersive) {
+                if (channel != null && immersive && controlsVisible) {
+                    delay(10_000)
+                    controlsVisible = false
+                    moreControls = false
+                }
+            }
+            LaunchedEffect(controlsVisible, immersive) {
+                if (channel != null && isTv && immersive) {
+                    if (controlsVisible) firstControlFocus.requestFocus() else videoFocus.requestFocus()
+                }
+            }
+            val playerView: @Composable (Modifier) -> Unit = { modifier ->
+                AndroidView(factory = { PlayerView(it).apply {
+                    useController = channel == null
+                    isFocusable = channel == null
+                    isFocusableInTouchMode = channel == null
+                    keepScreenOn = true
+                    this.player = player
+                } },
+                    update = { it.player = player }, modifier = modifier)
+            }
+            val video: @Composable (Modifier) -> Unit = { modifier ->
+                Box(modifier.background(Color.Black).onPreviewKeyEvent { keyEvent ->
+                    if (channel != null && immersive && keyEvent.type == KeyEventType.KeyDown) {
+                        keepControls()
+                        if (!controlsVisible && keyEvent.key in setOf(Key.DirectionCenter, Key.Enter,
+                                Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)) {
+                            controlsVisible = true
+                            true
+                        } else false
+                    } else false
+                }) {
+                    playerView(Modifier.fillMaxSize())
+                    if (channel != null) {
+                        Box(Modifier.fillMaxSize().focusRequester(videoFocus)
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (immersive && !controlsVisible && keyEvent.type == KeyEventType.KeyDown && keyEvent.key in setOf(
+                                        Key.DirectionCenter, Key.Enter, Key.DirectionUp, Key.DirectionDown,
+                                        Key.DirectionLeft, Key.DirectionRight
+                                    )) {
+                                    controlsVisible = true
+                                    true
+                                } else false
+                            }
+                            .clickable {
+                                if (immersive) controlsVisible = !controlsVisible else fullScreen = true
+                                keepControls()
+                            })
+                        if (showDiagnostics) {
+                            Column(Modifier.align(Alignment.TopEnd).padding(18.dp)
+                                .clip(RoundedCornerShape(8.dp)).background(Color(0xD90B1827)).padding(10.dp)) {
+                                val format = player.videoFormat
+                                val snapshot = healthSnapshot
+                                Text("$playbackState · buffer ${bufferedSeconds}s · stalls $bufferEvents", color = Color(0xFF9CE9E5), fontSize = 13.sp)
+                                Text("Last stall ${lastBufferSeconds}s · ${player.videoSize.width}×${player.videoSize.height}", color = Color.White, fontSize = 12.sp)
+                                Text("${if (format?.bitrate != null && format.bitrate > 0) "${format.bitrate / 1000} kb/s" else "bitrate unknown"} · ${bufferPreset.label}", color = Color.LightGray, fontSize = 12.sp)
+                                Text("Target ${bufferPreset.minMs / 1000}–${bufferPreset.maxMs / 1000}s · start ${bufferPreset.startMs / 1000}s · resume ${bufferPreset.rebufferMs / 1000}s", color = Color.LightGray, fontSize = 12.sp)
+                                Text("Incoming $incomingKbps kb/s · last byte ${snapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"}", color = Color.White, fontSize = 12.sp)
+                                Text("${snapshot?.source?.name ?: "UNKNOWN"} · ${snapshot?.transport?.name ?: "UNKNOWN"} · internet ${if (snapshot?.validated == true) "yes" else "no"} · load ${snapshot?.loadFailure?.name ?: "NONE"} · dropped ${snapshot?.droppedFrames ?: 0}", color = Color.LightGray, fontSize = 12.sp)
+                                if (retryAttempt > 0) Text("Reconnect attempts: $retryAttempt/5", color = Color.LightGray, fontSize = 12.sp)
+                            }
+                        }
+                        if (immersive && controlsVisible) {
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(
+                                if (isTv) { if (moreControls) 192.dp else 132.dp }
+                                else { if (moreControls) 270.dp else 190.dp })
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000610)))))
+                            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                .padding(start = if (isTv) 24.dp else 12.dp, end = if (isTv) 24.dp else 12.dp,
+                                    bottom = 20.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f)) {
+                                        Text(title, color = Color.White, fontSize = 21.sp,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(if (playbackState == "Playing") "● LIVE" else playbackState,
+                                        color = if (playbackState == "Playing") Color(0xFF8EE2DE) else Color(0xFFFFD166), fontSize = 12.sp)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                    maxItemsInEachRow = if (isTv) 6 else 3) {
+                                    PlayerAction("☷", "Guide", modifier = Modifier.focusRequester(firstControlFocus), onFocus = keepControls) {
+                                        keepControls(); fullScreen = false
+                                    }
+                                    PlayerAction(if (paused) "▶" else "Ⅱ", if (paused) "Play" else "Pause", onFocus = keepControls) {
+                                        keepControls(); paused = !paused; player.playWhenReady = !paused
+                                    }
+                                    if (RecordingRuntime.channelId == null) {
+                                        PlayerAction("‹", "Previous ★", onFocus = keepControls) { keepControls(); changeChannel(-1) }
+                                        PlayerAction("›", "Next ★", onFocus = keepControls) { keepControls(); changeChannel(1) }
+                                    }
+                                    PlayerAction(if (channel.favorite) "★" else "☆", "Favorite", onFocus = keepControls) { keepControls(); toggleFavorite(channel) }
+                                    PlayerAction(if (moreControls) "⌃" else "⋯", "More", onFocus = keepControls) {
+                                        keepControls(); moreControls = !moreControls
+                                    }
+                                }
+                                if (moreControls) {
+                                    Spacer(Modifier.height(8.dp))
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                                        maxItemsInEachRow = if (isTv) 4 else 2) {
+                                        if (RecordingRuntime.channelId == channel.id) PlayerAction("■", "Stop REC", onFocus = keepControls) { keepControls(); stopRecording() }
+                                        else if (RecordingRuntime.channelId == null && !waitingForRelay) PlayerAction("●", "Record", onFocus = keepControls) { keepControls(); startRecording(channel) }
+                                        PlayerAction("↻", "Reconnect", onFocus = keepControls) {
+                                        keepControls(); playbackError = ""; retryAttempt = 0; player.stop(); player.prepare()
+                                        player.playWhenReady = true; paused = false; logEvent("Manual reconnect")
+                                        }
+                                        PlayerAction("▤", "Diagnostics", onFocus = keepControls) { keepControls(); showDiagnostics = !showDiagnostics }
+                                        PlayerAction("✕", "Exit", onFocus = keepControls) { onBack() }
+                                    }
+                                }
+                                if (playbackError.isNotBlank()) Text("Playback error: $playbackError", color = Color(0xFFFFD166), fontSize = 13.sp)
+                            }
+                        } else if (!immersive && !isTv) {
+                            PlayerAction("⛶", "Full screen", modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
+                                fullScreen = true
+                            }
+                        }
+                    } else if (immersive) {
+                        Button(onClick = { fullScreen = false }, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)) { Text("Exit full screen") }
+                    }
+                }
+            }
+            if (channel != null) WatchingLayout(channel, immersive, video)
+            else if (immersive) video(Modifier.fillMaxWidth().weight(1f))
+            else {
+                video(if (compact) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxWidth().weight(1f))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { fullScreen = true }) { Text("⛶ Full screen") }
+                    Button(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide diagnostics" else "Live diagnostics") }
+                    Button(onClick = { playbackError = ""; retryAttempt = 0; player.stop(); player.prepare(); player.playWhenReady = true; logEvent("Manual reconnect") }) { Text("Reconnect") }
+                }
+                if (showDiagnostics) Text("$playbackState · buffer ${bufferedSeconds}s · incoming $incomingKbps kb/s · last byte ${healthSnapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"} · load ${healthSnapshot?.loadFailure?.name ?: "NONE"} · stalls $bufferEvents · last stall ${lastBufferSeconds}s", color = Color(0xFF6DE0D8))
+                if (playbackError.isNotBlank()) Text("Playback error: $playbackError", color = Color(0xFFFFD166))
+            }
+        }
+        if (!immersive && channel == null) Button(onClick = onBack) { Text("Back to list") }
+    }
+
+    @Composable
+    private fun ColumnScope.WatchingLayout(channel: Channel, immersive: Boolean, video: @Composable (Modifier) -> Unit) {
+        if (immersive) video(Modifier.fillMaxWidth().weight(1f))
+        else if (LocalIsTv.current) SmartersTvGuide(channels, screen == "Favorites", query, { query = it }, group,
+            { group = it }, channel, { openChannel(it, false) }, null, { previewPlayer = it },
+            { selected, expand -> openChannel(selected, expand) }, { toggleFavorite(it) },
+            { selectedChannel = null; screen = "Home" }, playerContent = { video(Modifier.fillMaxSize()) },
+            onExpand = { fullScreen = true },
+            onRecord = if (RecordingRuntime.channelId == channel.id ||
+                (RecordingRuntime.channelId == null && !waitingForRelay)) {
+                { if (RecordingRuntime.channelId == channel.id) stopRecording() else startRecording(channel) }
+            } else null,
+            recording = RecordingRuntime.channelId == channel.id,
+            onReconnect = {
+                activePlayer?.run { stop(); prepare(); playWhenReady = true }
+                logEvent("Manual reconnect")
+            },
+            onDiagnostics = { showDiagnostics = !showDiagnostics })
+        else SmartersPhoneGuide(channels, screen == "Favorites", query, { query = it }, group,
+            { group = it }, { openChannel(it, it.id == channel.id) }, { toggleFavorite(it) },
+            playerContent = { video(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) }, nowPlaying = channel)
+    }
+}
