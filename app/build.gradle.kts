@@ -23,8 +23,8 @@ android {
         applicationId = "dev.personaliptv"
         minSdk = 28
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.13.7"
+        versionCode = 25
+        versionName = "0.13.8"
         buildConfigField("String", "UPDATE_MANIFEST_URL",
             "\"https://github.com/santichuit/IPA/releases/latest/download/latest.json\"")
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")

@@ -5,10 +5,15 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
 
 internal const val ADAPTIVE_FILL_LIMIT_MS = 36_000L
 internal val LocalBufferPreset = staticCompositionLocalOf { BufferPreset.BALANCED }
@@ -24,7 +29,7 @@ internal fun streamLoadControl(preset: BufferPreset, adaptive: Boolean): LoadCon
     val fixed = if (preset == BufferPreset.ADAPTIVE && !adaptive) BufferPreset.STABLE else preset
     val base = DefaultLoadControl.Builder()
         .setBufferDurationsMsForStreaming(fixed.minMs, fixed.maxMs, fixed.startMs, fixed.rebufferMs)
-        .setPrioritizeTimeOverSizeThresholds(true)
+        .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
         .build()
     return if (adaptive) AdaptiveLiveBuffer(base) else base
 }
@@ -34,7 +39,7 @@ internal fun streamLoadControl(preset: BufferPreset, adaptive: Boolean): LoadCon
 internal class AdaptiveLiveBuffer(
     private val delegate: LoadControl,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime
-) : LoadControl by delegate {
+) : LoadControl {
     @Volatile
     var targetSeconds = 8
         private set
@@ -50,6 +55,28 @@ internal class AdaptiveLiveBuffer(
         resetFill()
         delegate.onPrepared(playerId)
     }
+
+    // Kotlin interface delegation does not forward these Java default methods.
+    override fun onTracksSelected(
+        parameters: LoadControl.Parameters,
+        trackGroups: TrackGroupArray,
+        trackSelections: Array<out ExoTrackSelection?>
+    ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+
+    override fun onStopped(playerId: PlayerId) = delegate.onStopped(playerId)
+    override fun onReleased(playerId: PlayerId) = delegate.onReleased(playerId)
+    override fun getAllocator(playerId: PlayerId): Allocator = delegate.getAllocator(playerId)
+    override fun getBackBufferDurationUs(playerId: PlayerId) = delegate.getBackBufferDurationUs(playerId)
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId) = delegate.retainBackBufferFromKeyframe(playerId)
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters) =
+        delegate.shouldContinueLoading(parameters)
+
+    override fun shouldContinuePreloading(
+        playerId: PlayerId,
+        timeline: Timeline,
+        mediaPeriodId: MediaPeriodId,
+        bufferedDurationUs: Long
+    ) = delegate.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
 
     @Synchronized
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {

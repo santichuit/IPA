@@ -2,11 +2,14 @@ package dev.personaliptv
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.upstream.Allocator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,9 +51,27 @@ class AdaptiveLiveBufferTest {
         assertTrue(ready(10))
     }
 
+    @Test fun productionLoadControlSupportsPlayerLifecycle() {
+        val control = streamLoadControl(BufferPreset.ADAPTIVE, adaptive = true)
+        val playerId = PlayerId.UNSET
+        val timeline = SinglePeriodTimeline(C.TIME_UNSET, false, false, false, null, MediaItem.EMPTY)
+        val params = LoadControl.Parameters(playerId, timeline, MediaPeriodId(timeline.getUidOfPeriod(0)),
+            0L, 0L, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET)
+        control.onPrepared(playerId)
+        control.onTracksSelected(params, TrackGroupArray.EMPTY, emptyArray())
+        assertTrue(control.shouldContinueLoading(params))
+        assertFalse(control.shouldStartPlayback(params))
+        control.onStopped(playerId)
+        control.onPrepared(playerId)
+        control.onReleased(playerId)
+    }
+
     private fun ready(seconds: Int, rebuffering: Boolean = false): Boolean =
-        buffer.shouldStartPlayback(LoadControl.Parameters(
+        buffer.shouldStartPlayback(parameters(seconds, rebuffering))
+
+    private fun parameters(seconds: Int, rebuffering: Boolean = false) =
+        LoadControl.Parameters(
             PlayerId.UNSET, Timeline.EMPTY, MediaPeriodId("stream"),
             0L, seconds * 1_000_000L, 1f, true, rebuffering, C.TIME_UNSET, C.TIME_UNSET
-        ))
+        )
 }
