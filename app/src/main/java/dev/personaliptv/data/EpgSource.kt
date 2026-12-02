@@ -9,6 +9,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.time.LocalDateTime
@@ -24,6 +25,8 @@ internal data class EpgGuide(val fetchedAt: Long, val programmes: Map<String, Li
     fun schedule(channel: Channel) = programmes[EpgSource.key(channel.tvgId)].orEmpty()
     fun nowOn(channel: Channel, now: Long) = schedule(channel).lastOrNull { now in it.start until it.end }
 }
+
+internal class EpgLoadException(message: String, val category: String) : IOException(message)
 
 internal object EpgSource {
     private const val HOUR = 60 * 60_000L
@@ -53,44 +56,87 @@ internal object EpgSource {
             ?.toString()
     }.getOrNull()
 
-    fun automaticUrl(context: Context, source: CatalogSource?, force: Boolean): String? {
+    fun providerUrl(source: CatalogSource?): String? = when (source) {
+        is CatalogSource.Server -> httpUrl(source.login.server)
+        is CatalogSource.Playlist -> httpUrl(source.address)
+        null -> null
+    }
+
+    fun sameProvider(candidate: String, provider: String): Boolean = runCatching {
+        val next = URI(httpUrl(candidate) ?: return false)
+        val base = URI(httpUrl(provider) ?: return false)
+        if (!next.host.equals(base.host, ignoreCase = true)) return false
+        val sameScheme = base.scheme.equals(next.scheme, ignoreCase = true)
+        fun port(uri: URI) = if (uri.port != -1) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+        (sameScheme && port(base) == port(next)) ||
+            (base.scheme.equals("http", true) && next.scheme.equals("https", true) &&
+                ((port(base) == 80 && port(next) == 443) || port(base) == port(next)))
+    }.getOrDefault(false)
+
+    fun automaticUrls(context: Context, source: CatalogSource?, force: Boolean): List<String> {
         return when (source) {
-            is CatalogSource.Server -> source.login.normalized().xmltvUrl()
+            is CatalogSource.Server -> listOf(source.login.normalized().xmltvUrl())
             is CatalogSource.Playlist -> {
+                val provider = providerUrl(source) ?: return listOfNotNull(
+                    runCatching { PlaylistSource.guideUrl(context, source.address) }.getOrNull())
+                val xtream = XtreamSource.fromM3uUrl(source.address)?.xmltvUrl()
                 val prefs = context.getSharedPreferences("guide_discovery", Context.MODE_PRIVATE)
                 val identity = M3uParser.sha256(source.address)
-                val saved = prefs.getString("url", null).takeIf { prefs.getString("playlist", null) == identity }
-                val now = System.currentTimeMillis()
-                if (!force && saved != null && now - prefs.getLong("checked", 0) in 0 until 24 * HOUR) return saved
-                val discovered = runCatching { PlaylistSource.guideUrl(context, source.address) }.getOrNull()
-                    ?: XtreamSource.fromM3uUrl(source.address)?.xmltvUrl()
-                (discovered ?: saved)?.also {
-                    prefs.edit().putString("playlist", identity).putString("url", it).putLong("checked", now).apply()
+                val saved = prefs.getString("url", null)?.takeIf {
+                    prefs.getString("playlist", null) == identity && sameProvider(it, provider)
                 }
+                val now = System.currentTimeMillis()
+                val checked = prefs.getString("playlist", null) == identity &&
+                    now - prefs.getLong("checked", 0) in 0 until 24 * HOUR
+                val advertised = if (!force && checked) saved else {
+                    val url = runCatching { PlaylistSource.guideUrl(context, source.address) }.getOrNull()
+                        ?.takeIf { sameProvider(it, provider) } ?: saved
+                    prefs.edit().putString("playlist", identity).putString("url", url).putLong("checked", now).apply()
+                    url
+                }
+                listOfNotNull(xtream, advertised).distinct()
             }
-            null -> null
+            null -> emptyList()
         }
     }
 
     fun cacheKey(url: String, ids: Set<String>) = M3uParser.sha256(url + "\n" + ids.sorted().joinToString("\n"))
 
     fun fetch(url: String, ids: Set<String>, now: Long = System.currentTimeMillis()): EpgGuide {
-        val connection = URI(url).toURL().openConnection() as HttpURLConnection
-        connection.connectTimeout = 12_000
-        connection.readTimeout = 20_000
-        connection.useCaches = false
-        connection.setRequestProperty("Accept-Encoding", "gzip")
-        connection.setRequestProperty("User-Agent", "PersonalIPTV/1.0")
-        return try {
-            require(connection.responseCode in 200..299) { "TV guide download was rejected" }
-            BufferedInputStream(BoundedInputStream(connection.inputStream, DOWNLOAD_LIMIT)).use { input ->
-                input.mark(2)
-                val gzip = input.read() == 0x1f && input.read() == 0x8b
-                input.reset()
-                val xml = if (gzip) GZIPInputStream(input) else input
-                BoundedInputStream(xml, XML_LIMIT).use { EpgGuide(now, parse(it, ids, now)) }
-            }
-        } finally { connection.disconnect() }
+        var current = url
+        repeat(5) {
+            val connection = URI(current).toURL().openConnection() as HttpURLConnection
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 20_000
+            connection.useCaches = false
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Accept-Encoding", "gzip")
+            connection.setRequestProperty("User-Agent", "PersonalIPTV/1.0")
+            try {
+                val status = connection.responseCode
+                if (status in setOf(301, 302, 303, 307, 308)) {
+                    val next = connection.getHeaderField("Location")?.let { httpUrl(it, current) }
+                    if (next == null || !sameProvider(next, current)) {
+                        throw EpgLoadException("The guide redirected outside the provider.", "REDIRECT")
+                    }
+                    current = next
+                    return@repeat
+                }
+                if (status !in 200..299) {
+                    throw EpgLoadException(if (status >= 100) "The guide returned HTTP $status."
+                        else "The provider did not return a valid HTTP response.",
+                        if (status in 100..999) "HTTP_$status" else "INVALID_HTTP")
+                }
+                return BufferedInputStream(BoundedInputStream(connection.inputStream, DOWNLOAD_LIMIT)).use { input ->
+                    input.mark(2)
+                    val gzip = input.read() == 0x1f && input.read() == 0x8b
+                    input.reset()
+                    val xml = if (gzip) GZIPInputStream(input) else input
+                    BoundedInputStream(xml, XML_LIMIT).use { EpgGuide(now, parse(it, ids, now)) }
+                }
+            } finally { connection.disconnect() }
+        }
+        throw EpgLoadException("The guide redirected too many times.", "REDIRECT")
     }
 
     fun parse(input: InputStream, ids: Set<String>, now: Long,
@@ -99,7 +145,13 @@ internal object EpgSource {
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
         }
         parser.setInput(input, null)
-        require(parser.nextTag() == XmlPullParser.START_TAG && parser.name == "tv") { "Expected an XMLTV guide" }
+        val root = parser.nextTag()
+        if (root != XmlPullParser.START_TAG || parser.name != "tv") {
+            if (parser.name.equals("html", ignoreCase = true)) {
+                throw EpgLoadException("The provider returned a web page instead of XMLTV.", "WEB_PAGE")
+            }
+            throw EpgLoadException("The provider response is not an XMLTV guide.", "INVALID_XML")
+        }
         val result = mutableMapOf<String, MutableList<EpgProgramme>>()
         var count = 0
         while (parser.next() != XmlPullParser.END_DOCUMENT) {

@@ -102,6 +102,7 @@ import androidx.tv.material3.Text as TvText
 import dev.personaliptv.data.AppDatabase
 import dev.personaliptv.data.CatalogSource
 import dev.personaliptv.data.EpgGuide
+import dev.personaliptv.data.EpgLoadException
 import dev.personaliptv.data.EpgSource
 import dev.personaliptv.data.Channel
 import dev.personaliptv.data.FavoriteNavigator
@@ -545,7 +546,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         val source = PlaylistCatalog.savedSource(prefs)
-        val overrideUrl = prefs.getString("epg_url", "").orEmpty()
+        val provider = EpgSource.providerUrl(source)
+        val overrideUrl = prefs.getString("epg_url", "").orEmpty().takeIf {
+            provider == null || EpgSource.sameProvider(it, provider)
+        }.orEmpty()
         val ids = channels.asSequence().map { EpgSource.key(it.tvgId) }.filter(String::isNotEmpty).toSet()
         val request = Triple(source, overrideUrl, ids)
         val previous = epgRequest
@@ -567,33 +571,68 @@ class MainActivity : ComponentActivity() {
         val app = applicationContext
         Thread({
             val result = runCatching {
-                val url = overrideUrl.takeIf(String::isNotBlank) ?: EpgSource.automaticUrl(app, source, force)
-                    ?: return@runCatching null
-                val key = EpgSource.cacheKey(url, ids)
-                val cached = EpgSource.readCache(app, key)
-                if (cached != null) {
-                    if (!force && System.currentTimeMillis() - cached.fetchedAt in 0 until EpgSource.FRESH_MS) {
-                        return@runCatching cached
+                val urls = if (overrideUrl.isNotBlank()) listOf(overrideUrl)
+                    else EpgSource.automaticUrls(app, source, force)
+                if (urls.isEmpty()) return@runCatching null
+                var failure: EpgLoadException? = null
+                for (url in urls) {
+                    val key = EpgSource.cacheKey(url, ids)
+                    val cached = EpgSource.readCache(app, key)?.takeIf { it.programmes.isNotEmpty() }
+                    if (cached != null) {
+                        if (!force && System.currentTimeMillis() - cached.fetchedAt in 0 until EpgSource.FRESH_MS) {
+                            return@runCatching cached
+                        }
+                        runOnUiThread { if (epgGeneration == generation && !isDestroyed) epgGuide = cached }
                     }
-                    runOnUiThread { if (epgGeneration == generation && !isDestroyed) epgGuide = cached }
+                    try {
+                        val downloaded = EpgSource.fetch(url, ids)
+                        if (downloaded.programmes.isEmpty()) {
+                            throw EpgLoadException("The guide has no current listings matching this playlist’s channel IDs.", "NO_MATCH")
+                        }
+                        runCatching { EpgSource.writeCache(app, key, downloaded) }
+                        runOnUiThread {
+                            if (epgGeneration == generation && !isDestroyed) {
+                                logEvent("Guide refresh completed: matched_ids=${downloaded.programmes.size} " +
+                                    "programmes=${downloaded.programmes.values.sumOf { it.size }}")
+                            }
+                        }
+                        return@runCatching downloaded
+                    } catch (error: Exception) {
+                        val diagnostic = guideError(error)
+                        failure = when {
+                            failure == null || diagnostic.category == "NO_MATCH" -> diagnostic
+                            failure.category in setOf("NETWORK", "DNS", "TIMEOUT", "TLS") &&
+                                diagnostic.category !in setOf("NETWORK", "DNS", "TIMEOUT", "TLS") -> diagnostic
+                            else -> failure
+                        }
+                    }
                 }
-                val fresh = EpgSource.fetch(url, ids)
-                require(fresh.programmes.isNotEmpty() || cached == null) { "No matching guide programmes" }
-                runCatching { EpgSource.writeCache(app, key, fresh) }
-                fresh
+                throw checkNotNull(failure)
             }
             runOnUiThread {
                 if (generation != epgGeneration || isDestroyed) return@runOnUiThread
                 epgLoading = false
                 result.onSuccess { guide ->
                     epgGuide = guide
-                    epgStatus = if (guide == null) "No XMLTV source was found. Add one in Guide settings." else ""
+                    epgStatus = if (guide == null) "This playlist does not advertise an XMLTV guide on its provider."
+                        else "${guide.programmes.size} guide IDs matched"
                 }.onFailure {
-                    epgStatus = if (epgGuide != null) "Could not refresh the guide. Showing saved listings."
-                        else "Could not load the TV guide. Check the source in Guide settings."
+                    val failure = guideError(it)
+                    epgStatus = failure.message.orEmpty() + if (epgGuide != null) " Showing saved listings." else ""
+                    logEvent("Guide refresh failed: ${failure.category}")
                 }
             }
         }, "xmltv-guide").start()
+    }
+
+    private fun guideError(error: Throwable): EpgLoadException = when (error) {
+        is EpgLoadException -> error
+        is java.net.SocketTimeoutException -> EpgLoadException("The provider guide timed out.", "TIMEOUT")
+        is java.net.UnknownHostException -> EpgLoadException("Could not resolve the provider’s guide host.", "DNS")
+        is javax.net.ssl.SSLException -> EpgLoadException("Could not establish a secure connection to the guide.", "TLS")
+        is java.net.ProtocolException -> EpgLoadException("The provider did not return a valid HTTP response.", "INVALID_HTTP")
+        is org.xmlpull.v1.XmlPullParserException -> EpgLoadException("The provider response is not a readable XMLTV guide.", "INVALID_XML")
+        else -> EpgLoadException("Could not download the provider’s XMLTV guide.", "NETWORK")
     }
 
     private fun rematchCurrentSports() {
@@ -1097,17 +1136,27 @@ class MainActivity : ComponentActivity() {
                     color = Color.LightGray)
             }
             SettingsCard("TV Guide (EPG)") {
-                Text("Leave the URL blank to use the guide advertised by your playlist or Xtream account.", color = Color.LightGray)
+                Text("Use the XMLTV guide from your saved provider. A manual URL for a remote playlist must also use that provider.", color = Color.LightGray)
                 Input(epgInput, { epgInput = it }, "https://…/guide.xml or .xml.gz", Modifier.fillMaxWidth(), secret = true)
-                Button(onClick = {
-                    val url = epgInput.trim()
-                    if (url.isNotEmpty() && EpgSource.httpUrl(url) == null) {
-                        epgStatus = "Enter an HTTP or HTTPS XMLTV URL."
-                    } else {
-                        prefs.edit().putString("epg_url", url).apply()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        epgInput = ""
+                        prefs.edit().remove("epg_url").apply()
                         refreshEpg(force = true)
-                    }
-                }) { Text("Save and refresh guide") }
+                    }) { Text("Use playlist source") }
+                    Button(onClick = {
+                        val url = epgInput.trim()
+                        val provider = EpgSource.providerUrl(PlaylistCatalog.savedSource(prefs))
+                        if (EpgSource.httpUrl(url) == null) {
+                            epgStatus = "Enter an HTTP or HTTPS XMLTV URL."
+                        } else if (provider != null && !EpgSource.sameProvider(url, provider)) {
+                            epgStatus = "Enter a guide URL from the same provider as the playlist."
+                        } else {
+                            prefs.edit().putString("epg_url", url).apply()
+                            refreshEpg(force = true)
+                        }
+                    }) { Text("Save guide URL") }
+                }
                 if (epgStatus.isNotBlank()) Text(epgStatus, color = Color.LightGray)
             }
             SettingsCard("Playlist") {

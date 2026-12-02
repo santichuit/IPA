@@ -14,7 +14,8 @@ object M3uParser {
         if (!header.trim().removePrefix("\uFEFF").startsWith("#EXTM3U", true)) return null
         return attribute.findAll(header).filter { it.groupValues[1].lowercase() in setOf("x-tvg-url", "url-tvg", "tvg-url") }
             .flatMap { it.groupValues.drop(2).firstOrNull(String::isNotEmpty).orEmpty().split(',').asSequence() }
-            .filter(String::isNotBlank).mapNotNull { EpgSource.httpUrl(it, base) }.firstOrNull()
+            .filter(String::isNotBlank).mapNotNull { EpgSource.httpUrl(it, base) }
+            .firstOrNull { EpgSource.httpUrl(base) == null || EpgSource.sameProvider(it, base) }
     }
 
     fun parse(reader: BufferedReader, playlistKey: String): List<Channel> {

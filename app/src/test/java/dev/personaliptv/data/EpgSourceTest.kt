@@ -28,6 +28,8 @@ class EpgSourceTest {
     @Test fun acceptsOnlyHttpGuideLinksAndResolvesRelativeDeclarations() {
         val base = "https://example.test/playlist/list.m3u"
         assertEquals("https://example.test/epg.xml.gz", M3uParser.guideUrl("#EXTM3U x-tvg-url=\"/epg.xml.gz\"", base))
+        assertEquals("https://example.test/epg.xml.gz",
+            M3uParser.guideUrl("#EXTM3U x-tvg-url=\"https://elsewhere.test/guide.xml,/epg.xml.gz\"", base))
         assertNull(M3uParser.guideUrl("#EXTM3U url-tvg=\"file:///tmp/guide.xml\"", base))
         assertNull(EpgSource.timestamp("20260230120000 +0000"))
     }
@@ -38,5 +40,21 @@ class EpgSourceTest {
         assertNull(window.positionFor(99_000))
         assertNull(window.positionFor(130_000))
         assertNull(LiveReplayWindow(null, 30_000).positionFor(105_000))
+    }
+
+    @Test fun providerUrlsAllowSameOriginAndSameHostHttpsUpgrade() {
+        val source = "http://provider.test/get.php?username=test"
+        assertTrue(EpgSource.sameProvider("http://provider.test/xmltv.php", source))
+        assertTrue(EpgSource.sameProvider("https://provider.test/xmltv.php", source))
+        assertFalse(EpgSource.sameProvider("https://external.test/xmltv.php", source))
+        assertFalse(EpgSource.sameProvider("http://provider.test/xmltv.php", "https://provider.test/get.php"))
+        assertFalse(EpgSource.sameProvider("http://provider.test:9000/xmltv.php", source))
+    }
+
+    @Test fun reportsHtmlInsteadOfCallingItAnEmptyGuide() {
+        val error = assertThrows(EpgLoadException::class.java) {
+            EpgSource.parse("<html><body>Unavailable</body></html>".byteInputStream(), emptySet(), 0, KXmlParser())
+        }
+        assertEquals("WEB_PAGE", error.category)
     }
 }

@@ -46,6 +46,8 @@ object PlaybackTelemetry {
         Regex("Video output stalled: duration_ms=[0-9]+ advanced_ms=[0-9]+ rendered_frames=[0-9]+"),
         Regex("Video recovery requested"),
         Regex("First video frame rendered"),
+        Regex("Guide refresh completed: matched_ids=[0-9]+ programmes=[0-9]+"),
+        Regex("Guide refresh failed: (HTTP_[0-9]{3}|REDIRECT|WEB_PAGE|INVALID_HTTP|INVALID_XML|NO_MATCH|NETWORK|DNS|TIMEOUT|TLS)"),
         Regex("Update failed: (CONNECTING|DOWNLOADING|VERIFYING_SIZE|VERIFYING_CHECKSUM|VERIFYING_PACKAGE|SAVING)"),
         Regex("Telemetry test")
     )
