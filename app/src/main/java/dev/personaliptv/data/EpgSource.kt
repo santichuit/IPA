@@ -33,8 +33,7 @@ internal object EpgSource {
     const val PAST_WINDOW_MS = 24 * HOUR
     const val FUTURE_WINDOW_MS = 48 * HOUR
     const val FRESH_MS = 6 * HOUR
-    private const val MAX_PROGRAMMES = 100_000
-    private const val DOWNLOAD_LIMIT = 48L * 1024 * 1024
+    private const val MAX_PROGRAMMES = 250_000
     private const val XML_LIMIT = 192L * 1024 * 1024
     private val date = Regex("""(\d{12}(?:\d{2})?)(?:\s*([+-]\d{4}|Z|UTC))?""")
     private val format = DateTimeFormatter.ofPattern("uuuuMMddHHmmss", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
@@ -73,13 +72,17 @@ internal object EpgSource {
                 ((port(base) == 80 && port(next) == 443) || port(base) == port(next)))
     }.getOrDefault(false)
 
-    fun automaticUrls(context: Context, source: CatalogSource?, force: Boolean): List<String> {
-        return when (source) {
-            is CatalogSource.Server -> listOf(source.login.normalized().xmltvUrl())
+    fun automaticUrls(context: Context, source: CatalogSource?, force: Boolean): Sequence<String> = sequence {
+        when (source) {
+            is CatalogSource.Server -> yield(source.login.normalized().xmltvUrl())
             is CatalogSource.Playlist -> {
-                val provider = providerUrl(source) ?: return listOfNotNull(
-                    runCatching { PlaylistSource.guideUrl(context, source.address) }.getOrNull())
+                val provider = providerUrl(source)
+                if (provider == null) {
+                    runCatching { PlaylistSource.guideUrl(context, source.address) }.getOrNull()?.let { yield(it) }
+                    return@sequence
+                }
                 val xtream = XtreamSource.fromM3uUrl(source.address)?.xmltvUrl()
+                if (xtream != null) yield(xtream)
                 val prefs = context.getSharedPreferences("guide_discovery", Context.MODE_PRIVATE)
                 val identity = M3uParser.sha256(source.address)
                 val saved = prefs.getString("url", null)?.takeIf {
@@ -94,17 +97,20 @@ internal object EpgSource {
                     prefs.edit().putString("playlist", identity).putString("url", url).putLong("checked", now).apply()
                     url
                 }
-                listOfNotNull(xtream, advertised).distinct()
+                if (advertised != null && advertised != xtream) yield(advertised)
             }
-            null -> emptyList()
+            null -> Unit
         }
     }
 
     fun cacheKey(url: String, ids: Set<String>) = M3uParser.sha256(url + "\n" + ids.sorted().joinToString("\n"))
 
-    fun fetch(url: String, ids: Set<String>, now: Long = System.currentTimeMillis()): EpgGuide {
+    fun fetch(url: String, ids: Set<String>, now: Long = System.currentTimeMillis(),
+              parser: XmlPullParser = Xml.newPullParser()): EpgGuide {
         var current = url
-        repeat(5) {
+        var redirects = 0
+        var retried = false
+        while (true) {
             val connection = URI(current).toURL().openConnection() as HttpURLConnection
             connection.connectTimeout = 12_000
             connection.readTimeout = 20_000
@@ -115,28 +121,40 @@ internal object EpgSource {
             try {
                 val status = connection.responseCode
                 if (status in setOf(301, 302, 303, 307, 308)) {
+                    if (++redirects > 4) throw EpgLoadException("The guide redirected too many times.", "REDIRECT")
                     val next = connection.getHeaderField("Location")?.let { httpUrl(it, current) }
                     if (next == null || !sameProvider(next, current)) {
                         throw EpgLoadException("The guide redirected outside the provider.", "REDIRECT")
                     }
                     current = next
-                    return@repeat
+                    continue
+                }
+                if (status in 502..504 && !retried) {
+                    retried = true
+                    continue
                 }
                 if (status !in 200..299) {
                     throw EpgLoadException(if (status >= 100) "The guide returned HTTP $status."
                         else "The provider did not return a valid HTTP response.",
                         if (status in 100..999) "HTTP_$status" else "INVALID_HTTP")
                 }
-                return BufferedInputStream(BoundedInputStream(connection.inputStream, DOWNLOAD_LIMIT)).use { input ->
-                    input.mark(2)
-                    val gzip = input.read() == 0x1f && input.read() == 0x8b
-                    input.reset()
-                    val xml = if (gzip) GZIPInputStream(input) else input
-                    BoundedInputStream(xml, XML_LIMIT).use { EpgGuide(now, parse(it, ids, now)) }
-                }
+                return EpgGuide(now, readGuide(connection.inputStream, ids, now, parser))
             } finally { connection.disconnect() }
         }
-        throw EpgLoadException("The guide redirected too many times.", "REDIRECT")
+    }
+
+    internal fun readGuide(
+        input: InputStream, ids: Set<String>, now: Long, parser: XmlPullParser
+    ): Map<String, List<EpgProgramme>> = try {
+        BufferedInputStream(BoundedInputStream(input, XML_LIMIT)).use { bounded ->
+            bounded.mark(2)
+            val gzip = bounded.read() == 0x1f && bounded.read() == 0x8b
+            bounded.reset()
+            if (gzip) BoundedInputStream(GZIPInputStream(bounded), XML_LIMIT).use { parse(it, ids, now, parser) }
+            else parse(bounded, ids, now, parser)
+        }
+    } catch (_: InputLimitExceededException) {
+        throw EpgLoadException("The provider’s XMLTV guide exceeds the size limit.", "GUIDE_SIZE")
     }
 
     fun parse(input: InputStream, ids: Set<String>, now: Long,
@@ -157,9 +175,13 @@ internal object EpgSource {
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             if (parser.eventType != XmlPullParser.START_TAG || parser.depth != 2 || parser.name != "programme") continue
             val id = key(parser.getAttributeValue(null, "channel").orEmpty())
+            if (id !in ids) {
+                skip(parser)
+                continue
+            }
             val start = timestamp(parser.getAttributeValue(null, "start").orEmpty())
             val end = timestamp(parser.getAttributeValue(null, "stop").orEmpty())
-            if (id !in ids || start == null || end == null || end <= start ||
+            if (start == null || end == null || end <= start ||
                 end <= now - PAST_WINDOW_MS || start >= now + FUTURE_WINDOW_MS) {
                 skip(parser)
                 continue
@@ -176,7 +198,9 @@ internal object EpgSource {
                 }
             }
             if (title.isNotBlank()) {
-                require(++count <= MAX_PROGRAMMES) { "TV guide has too many programmes" }
+                if (++count > MAX_PROGRAMMES) {
+                    throw EpgLoadException("The provider’s guide has too many matching programmes.", "GUIDE_COUNT")
+                }
                 result.getOrPut(id) { mutableListOf() }.add(EpgProgramme(start, end, title, description))
             }
         }

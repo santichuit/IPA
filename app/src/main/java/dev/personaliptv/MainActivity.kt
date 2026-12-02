@@ -572,9 +572,8 @@ class MainActivity : ComponentActivity() {
         val app = applicationContext
         Thread({
             val result = runCatching {
-                val urls = if (overrideUrl.isNotBlank()) listOf(overrideUrl)
+                val urls = if (overrideUrl.isNotBlank()) sequenceOf(overrideUrl)
                     else EpgSource.automaticUrls(app, source, force)
-                if (urls.isEmpty()) return@runCatching null
                 var failure: EpgLoadException? = null
                 for (url in urls) {
                     val key = EpgSource.cacheKey(url, ids)
@@ -608,7 +607,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                throw checkNotNull(failure)
+                if (failure != null) throw failure
+                null
             }
             runOnUiThread {
                 if (generation != epgGeneration || isDestroyed) return@runOnUiThread

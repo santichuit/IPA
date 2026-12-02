@@ -34,4 +34,16 @@ class M3uParserTest {
         assertEquals(old.single().id, refreshed.single().id)
         assertTrue(old.single().url != refreshed.single().url)
     }
+
+    @Test fun keepsGuideIdsAfterQuotedCommasWithoutChangingLegacyChannelIdentity() {
+        val channel = parse("""
+            #EXTINF:-1 tvg-name="News, Weather" group-title='USA, Regional' tvg-id="weather.us",Weather Channel, Local
+            https://example.test/live.ts
+        """.trimIndent()).single()
+        assertEquals("weather.us", channel.tvgId)
+        assertEquals("USA, Regional", channel.group)
+        assertEquals("Weather Channel, Local", channel.name)
+        val legacyIdentity = "name:Other/Weather\" group-title='USA, Regional' tvg-id=\"weather.us\",Weather Channel, Local"
+        assertEquals(M3uParser.sha256("provider|$legacyIdentity|1"), channel.id)
+    }
 }

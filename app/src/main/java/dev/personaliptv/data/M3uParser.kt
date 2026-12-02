@@ -23,18 +23,24 @@ object M3uParser {
         val seen = HashMap<String, Int>()
         var info: Map<String, String>? = null
         var title = ""
+        var identity = ""
         var headerOverrides = emptyMap<String, String>()
         reader.useLines { lines ->
             lines.forEach { raw ->
                 val line = raw.trim().removePrefix("\uFEFF")
                 when {
                     line.startsWith("#EXTINF:", true) -> {
-                        val comma = line.indexOf(',')
-                        val metadata = if (comma < 0) line else line.substring(0, comma)
-                        info = attribute.findAll(metadata).associate { match ->
-                            match.groupValues[1].lowercase() to match.groupValues.drop(2).firstOrNull { it.isNotEmpty() }.orEmpty()
-                        }
+                        val firstComma = line.indexOf(',')
+                        val comma = metadataEnd(line, firstComma)
+                        val attrs = attributes(line, comma)
+                        info = attrs
                         title = if (comma < 0) "" else line.substring(comma + 1).trim()
+                        // Keep the identity used by older imports so existing favorites survive the refresh.
+                        val identityAttrs = if (firstComma == comma) attrs else attributes(line, firstComma)
+                        val identityTitle = if (firstComma < 0) "" else line.substring(firstComma + 1).trim()
+                        val identityId = identityAttrs["tvg-id"].orEmpty().take(300)
+                        identity = if (identityId.isNotBlank()) "id:$identityId"
+                            else "name:${groupName(identityAttrs)}/${channelName(identityTitle, identityAttrs)}"
                         headerOverrides = emptyMap()
                     }
                     line.startsWith("#EXTVLCOPT:", true) && info != null -> {
@@ -49,10 +55,9 @@ object M3uParser {
                         val scheme = runCatching { URI(stream).scheme?.lowercase() }.getOrNull()
                         if (scheme == "http" || scheme == "https") {
                             val attrs = info!!
-                            val name = title.ifBlank { attrs["tvg-name"].orEmpty() }.ifBlank { "Unnamed channel" }.take(300)
-                            val group = attrs["group-title"].orEmpty().ifBlank { "Other" }.take(160)
+                            val name = channelName(title, attrs)
+                            val group = groupName(attrs)
                             val tvgId = attrs["tvg-id"].orEmpty().take(300)
-                            val identity = if (tvgId.isNotBlank()) "id:$tvgId" else "name:$group/$name"
                             val occurrence = seen.merge(identity, 1, Int::plus)!!
                             val id = sha256("$playlistKey|$identity|$occurrence")
                             val pipeHeaders = line.substringAfter('|', "").split('&').mapNotNull {
@@ -71,6 +76,27 @@ object M3uParser {
         }
         return channels
     }
+
+    private fun metadataEnd(line: String, firstComma: Int): Int {
+        var comma = firstComma
+        for (match in attribute.findAll(line)) {
+            if (comma < 0 || match.range.first > comma) break
+            if (comma in match.range && (match.groupValues[2].isNotEmpty() || match.groupValues[3].isNotEmpty())) {
+                comma = line.indexOf(',', match.range.last + 1)
+            }
+        }
+        return comma
+    }
+
+    private fun attributes(line: String, comma: Int) =
+        attribute.findAll(if (comma < 0) line else line.substring(0, comma)).associate { match ->
+            match.groupValues[1].lowercase() to match.groupValues.drop(2).firstOrNull(String::isNotEmpty).orEmpty()
+        }
+
+    private fun channelName(title: String, attrs: Map<String, String>) =
+        title.ifBlank { attrs["tvg-name"].orEmpty() }.ifBlank { "Unnamed channel" }.take(300)
+
+    private fun groupName(attrs: Map<String, String>) = attrs["group-title"].orEmpty().ifBlank { "Other" }.take(160)
 
     fun sha256(value: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())

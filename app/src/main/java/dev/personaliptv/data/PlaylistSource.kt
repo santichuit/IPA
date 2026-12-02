@@ -61,16 +61,18 @@ object PlaylistSource {
     }
 }
 
+internal class InputLimitExceededException : IllegalStateException("Input exceeds size limit")
+
 open class BoundedInputStream(private val source: InputStream, private val limit: Long) : InputStream() {
     private var count = 0L
     override fun read(): Int {
         val value = source.read()
-        if (value >= 0 && ++count > limit) error("Input exceeds size limit")
+        if (value >= 0 && ++count > limit) throw InputLimitExceededException()
         return value
     }
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         val n = source.read(buffer, offset, minOf(length, (limit - count + 1).coerceAtLeast(1).toInt()))
-        if (n > 0 && (count + n).also { count = it } > limit) error("Input exceeds size limit")
+        if (n > 0 && (count + n).also { count = it } > limit) throw InputLimitExceededException()
         return n
     }
     override fun close() = source.close()

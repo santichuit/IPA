@@ -4,7 +4,9 @@ import dev.personaliptv.LiveReplayWindow
 import org.junit.Assert.*
 import org.junit.Test
 import org.kxml2.io.KXmlParser
+import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.util.zip.GZIPOutputStream
 
 class EpgSourceTest {
     @Test fun importsOnlyMatchedProgrammesAndRespectsTheirTimeOffsets() {
@@ -56,5 +58,18 @@ class EpgSourceTest {
             EpgSource.parse("<html><body>Unavailable</body></html>".byteInputStream(), emptySet(), 0, KXmlParser())
         }
         assertEquals("WEB_PAGE", error.category)
+    }
+
+    @Test fun readsTheSameListingsFromPlainXmltvAndGzipWithoutUsingHttpHeaders() {
+        val now = Instant.parse("2026-12-02T18:00:00Z").toEpochMilli()
+        val xml = """<tv><programme channel="sport" start="20261202180000 +0000" stop="20261202190000 +0000">
+            <title>Live Football</title></programme></tv>""".toByteArray()
+        val compressed = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(xml) }
+        }.toByteArray()
+        val ids = setOf("sport")
+        val expected = mapOf("sport" to listOf(EpgProgramme(now, now + 3_600_000L, "Live Football", "")))
+        assertEquals(expected, EpgSource.readGuide(xml.inputStream(), ids, now, KXmlParser()))
+        assertEquals(expected, EpgSource.readGuide(compressed.inputStream(), ids, now, KXmlParser()))
     }
 }
