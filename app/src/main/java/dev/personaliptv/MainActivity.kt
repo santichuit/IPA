@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
@@ -45,6 +46,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -989,8 +991,11 @@ class MainActivity : ComponentActivity() {
             val sourceUri = remember(uri) { Uri.parse(uri) }
             val hls = isRecording || sourceUri.path?.endsWith(".m3u8", true) == true
             val adaptiveEnabled = !isRecording && usesAdaptiveLiveBuffer(chosenPreset, uri)
-            val loadControl = remember(channel?.id, uri, headers, chosenPreset, isRecording) {
-                streamLoadControl(chosenPreset, adaptiveEnabled)
+            var playerGeneration by remember(channel?.id, uri, headers, chosenPreset) { mutableIntStateOf(0) }
+            var restartBufferTarget by remember(channel?.id, uri, headers, chosenPreset) { mutableIntStateOf(8) }
+            val videoRecovery = remember(channel?.id, uri, headers, chosenPreset) { VideoRecoveryBudget() }
+            val loadControl = remember(channel?.id, uri, headers, chosenPreset, isRecording, playerGeneration) {
+                streamLoadControl(chosenPreset, adaptiveEnabled, restartBufferTarget)
             }
             val adaptiveBuffer = loadControl as? AdaptiveLiveBuffer
             val health = remember(loadControl) {
@@ -1034,24 +1039,33 @@ class MainActivity : ComponentActivity() {
                 emit
             }
             val monitor = remember(player) { PlaybackSessionMonitor(player, health, adaptiveBuffer, emitPlayback) }
+            val videoWatchdog = remember(player) { VideoOutputWatchdog(player) }
             var adaptiveTarget by remember(player) { mutableIntStateOf(adaptiveBuffer?.targetSeconds ?: 0) }
             fun recovering() = !paused && (stallReconnectPending || (playbackError.isNotBlank() && retryAttempt > 0))
+            fun rebuildPlayer() {
+                restartBufferTarget = adaptiveBuffer?.targetSeconds ?: 8
+                playerGeneration++
+            }
             val reconnect: () -> Unit = {
-                paused = false
-                playbackError = ""
-                retryAttempt = 0
-                stallReconnectPending = false
-                bufferStartedAt = null
-                player.stop()
-                player.prepare()
-                player.playWhenReady = true
                 emitPlayback("Manual reconnect")
+                if (isRecording) {
+                    paused = false
+                    playbackError = ""
+                    retryAttempt = 0
+                    stallReconnectPending = false
+                    bufferStartedAt = null
+                    player.stop()
+                    player.prepare()
+                    player.playWhenReady = true
+                } else rebuildPlayer()
             }
             DisposableEffect(player, uri) {
                 activePlayer = player
                 player.volume = if (secondAudio && !floating) 0f else 1f
                 refreshPictureInPicture()
                 val listener = object : Player.Listener {
+                    override fun onRenderedFirstFrame() { monitor.onRenderedFirstFrame() }
+
                     override fun onEvents(player: Player, events: Player.Events) {
                         monitor.onEvents(recovering())
                     }
@@ -1121,6 +1135,15 @@ class MainActivity : ComponentActivity() {
                     healthSnapshot = snapshot
                     bufferedSeconds = snapshot.bufferedSeconds
                     adaptiveTarget = adaptiveBuffer?.targetSeconds ?: 0
+                    if (!isRecording) videoWatchdog.poll()?.let { gap ->
+                        emitPlayback(gap.event())
+                        emitPlayback(snapshot.event("stall"))
+                        if (autoReconnect && videoRecovery.take(SystemClock.elapsedRealtime()) && activePlayer === player) {
+                            emitPlayback("Video recovery requested")
+                            rebuildPlayer()
+                            return@LaunchedEffect
+                        }
+                    }
                     if (readySince != null && System.currentTimeMillis() - readySince!! > 30_000) retryAttempt = 0
                     val fillingCushion = adaptiveEnabled && snapshot.bufferedSeconds >= 2 &&
                         (snapshot.byteAgeSeconds ?: Int.MAX_VALUE) <= 3
@@ -1175,17 +1198,23 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val playerView: @Composable (Modifier) -> Unit = { modifier ->
-                AndroidView(factory = { PlayerView(it).apply {
-                    useController = channel == null
-                    isFocusable = channel == null
-                    isFocusableInTouchMode = channel == null
-                    keepScreenOn = true
-                    this.player = player
-                } },
-                    update = {
-                        it.player = player
-                        it.useController = channel == null && !floating
-                    }, onReset = null, onRelease = { it.player = null }, modifier = modifier)
+                key(player) {
+                    AndroidView(factory = { PlayerView(it).apply {
+                        useController = channel == null
+                        isFocusable = channel == null
+                        isFocusableInTouchMode = channel == null
+                        keepScreenOn = true
+                        this.player = player
+                    } },
+                        update = {
+                            it.player = player
+                            it.useController = channel == null && !floating
+                            videoWatchdog.attach(it)
+                        }, onReset = null, onRelease = {
+                            videoWatchdog.detach(it)
+                            it.player = null
+                        }, modifier = modifier)
+                }
             }
             val video: @Composable (Modifier) -> Unit = { modifier ->
                 Box(modifier.background(Color.Black).onPreviewKeyEvent { keyEvent ->
@@ -1381,7 +1410,8 @@ class MainActivity : ComponentActivity() {
                 TvPreviewPlayer(secondary, secondary.url, { player ->
                     secondPlayer = player
                     player?.volume = if (secondAudio && !floating) 1f else 0f
-                }, failureLabel = "Second channel unavailable", slot = PlaybackSlot.SECONDARY, viewId = playbackSessionId)
+                }, failureLabel = "Second channel unavailable", slot = PlaybackSlot.SECONDARY,
+                    viewId = playbackSessionId, recoverVideo = autoReconnect)
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {

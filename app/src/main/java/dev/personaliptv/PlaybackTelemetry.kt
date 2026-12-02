@@ -43,6 +43,9 @@ object PlaybackTelemetry {
         Regex("Playback video: width=[0-9]+ height=[0-9]+ fps_x100=[0-9]+"),
         Regex("Playback interruption: duration_ms=[0-9]+ outcome=(resumed|ended)"),
         Regex("Playback HTTP response: status=[45][0-9]{2}"),
+        Regex("Video output stalled: duration_ms=[0-9]+ advanced_ms=[0-9]+ rendered_frames=[0-9]+"),
+        Regex("Video recovery requested"),
+        Regex("First video frame rendered"),
         Regex("Update failed: (CONNECTING|DOWNLOADING|VERIFYING_SIZE|VERIFYING_CHECKSUM|VERIFYING_PACKAGE|SAVING)"),
         Regex("Telemetry test")
     )

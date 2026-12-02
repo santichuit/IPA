@@ -1,6 +1,7 @@
 package dev.personaliptv
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -303,15 +306,19 @@ internal fun TvPreviewPlayer(
     onPlayer: (ExoPlayer?) -> Unit,
     failureLabel: String = "Preview unavailable",
     slot: PlaybackSlot = PlaybackSlot.PREVIEW,
-    viewId: String? = null
+    viewId: String? = null,
+    recoverVideo: Boolean = false
 ) {
     val context = LocalContext.current
     val headers = if (uri == channel.url) channel.headers else emptyMap()
     val preset = LocalBufferPreset.current
     val sourceUri = remember(uri) { Uri.parse(uri) }
     val hls = sourceUri.path?.endsWith(".m3u8", true) == true
-    val loadControl = remember(channel.id, uri, headers, preset) {
-        streamLoadControl(preset, usesAdaptiveLiveBuffer(preset, uri))
+    var playerGeneration by remember(channel.id, uri, headers, preset) { mutableIntStateOf(0) }
+    var restartBufferTarget by remember(channel.id, uri, headers, preset) { mutableIntStateOf(8) }
+    val videoRecovery = remember(channel.id, uri, headers, preset) { VideoRecoveryBudget() }
+    val loadControl = remember(channel.id, uri, headers, preset, playerGeneration) {
+        streamLoadControl(preset, usesAdaptiveLiveBuffer(preset, uri), restartBufferTarget)
     }
     val health = remember(loadControl) {
         val source = if (sourceUri.host in setOf("127.0.0.1", "localhost")) PlaybackSource.RELAY else PlaybackSource.DIRECT
@@ -323,17 +330,22 @@ internal fun TvPreviewPlayer(
         ExoPlayer.Builder(context).setLoadControl(loadControl).setMediaSourceFactory(
             DefaultMediaSourceFactory(context).setDataSourceFactory(data)).build()
     }
-    val monitor = remember(player) {
+    val emitPlayback = remember(player) {
         val sessionId = UUID.randomUUID().toString()
         val delivery = if (hls) PlaybackDelivery.HLS else PlaybackDelivery.PROGRESSIVE
         val logContext = PlaybackLogContext.create(channel, slot, delivery, viewId)
-        PlaybackSessionMonitor(player, health, loadControl as? AdaptiveLiveBuffer) { event ->
+        val emit: (String) -> Unit = { event ->
             runCatching { PlaybackTelemetry.send(event, sessionId, preset, logContext) }
         }
+        emit
     }
+    val adaptiveBuffer = loadControl as? AdaptiveLiveBuffer
+    val monitor = remember(player) { PlaybackSessionMonitor(player, health, adaptiveBuffer, emitPlayback) }
+    val videoWatchdog = remember(player) { VideoOutputWatchdog(player) }
     var failed by remember(player) { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() { monitor.onRenderedFirstFrame() }
             override fun onEvents(player: Player, events: Player.Events) { monitor.onEvents() }
             override fun onPlayerError(error: PlaybackException) {
                 failed = true
@@ -359,21 +371,38 @@ internal fun TvPreviewPlayer(
             player.release()
         }
     }
-    LaunchedEffect(player) {
+    LaunchedEffect(player, recoverVideo) {
         while (true) {
-            monitor.poll()
+            val snapshot = monitor.poll()
+            videoWatchdog.poll()?.let { gap ->
+                emitPlayback(gap.event())
+                emitPlayback(snapshot.event("stall"))
+                if (recoverVideo && videoRecovery.take(SystemClock.elapsedRealtime())) {
+                    emitPlayback("Video recovery requested")
+                    restartBufferTarget = adaptiveBuffer?.targetSeconds ?: 8
+                    playerGeneration++
+                    return@LaunchedEffect
+                }
+            }
             delay(1_000)
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        AndroidView(factory = { PlayerView(it).apply {
-            useController = false
-            isFocusable = false
-            isFocusableInTouchMode = false
-            this.player = player
-        } },
-            update = { it.player = player }, onReset = null, onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize())
+        key(player) {
+            AndroidView(factory = { PlayerView(it).apply {
+                useController = false
+                isFocusable = false
+                isFocusableInTouchMode = false
+                this.player = player
+            } },
+                update = {
+                    it.player = player
+                    videoWatchdog.attach(it)
+                }, onReset = null, onRelease = {
+                    videoWatchdog.detach(it)
+                    it.player = null
+                }, modifier = Modifier.fillMaxSize())
+        }
         if (failed) Text(failureLabel, color = muted)
     }
 }

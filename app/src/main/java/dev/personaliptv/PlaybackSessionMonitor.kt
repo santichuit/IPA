@@ -23,6 +23,7 @@ internal class PlaybackSessionMonitor(
     private var startingSince: Long? = null
     private var interruptionSince: Long? = null
     private var wasBuffering = false
+    private var reportedFirstFrame = false
     private var observedTarget = adaptiveBuffer?.targetSeconds
     private var reportAt = SystemClock.elapsedRealtime() + REPORT_INTERVAL_MS
     private var reportedBytes = 0L
@@ -76,6 +77,12 @@ internal class PlaybackSessionMonitor(
             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
             ?.responseCode?.takeIf { it in 400..599 }
             ?.let { emit("Playback HTTP response: status=$it") }
+    }
+
+    fun onRenderedFirstFrame() {
+        if (reportedFirstFrame) return
+        reportedFirstFrame = true
+        emit("First video frame rendered")
     }
 
     fun poll(recovering: Boolean = false): PlaybackHealthSnapshot {

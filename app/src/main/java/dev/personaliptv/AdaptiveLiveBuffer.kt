@@ -25,23 +25,24 @@ internal fun usesAdaptiveLiveBuffer(preset: BufferPreset, uri: String): Boolean 
 }
 
 @OptIn(UnstableApi::class)
-internal fun streamLoadControl(preset: BufferPreset, adaptive: Boolean): LoadControl {
+internal fun streamLoadControl(preset: BufferPreset, adaptive: Boolean, initialTarget: Int = 8): LoadControl {
     val fixed = if (preset == BufferPreset.ADAPTIVE && !adaptive) BufferPreset.STABLE else preset
     val base = DefaultLoadControl.Builder()
         .setBufferDurationsMsForStreaming(fixed.minMs, fixed.maxMs, fixed.startMs, fixed.rebufferMs)
         .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
         .build()
-    return if (adaptive) AdaptiveLiveBuffer(base) else base
+    return if (adaptive) AdaptiveLiveBuffer(base, initialTarget) else base
 }
 
 /** Builds actual media ahead of playback on continuous live streams. */
 @OptIn(UnstableApi::class)
 internal class AdaptiveLiveBuffer(
     private val delegate: LoadControl,
+    initialTarget: Int = 8,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime
 ) : LoadControl {
     @Volatile
-    var targetSeconds = 8
+    var targetSeconds = initialTarget.coerceIn(8, 30)
         private set
 
     private var starting = true
