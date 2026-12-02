@@ -84,6 +84,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -103,6 +104,7 @@ import dev.personaliptv.data.Channel
 import dev.personaliptv.data.FavoriteNavigator
 import dev.personaliptv.data.LiveMatch
 import dev.personaliptv.data.MatchBroadcast
+import dev.personaliptv.data.MatchPhase
 import dev.personaliptv.data.PlaylistCatalog
 import dev.personaliptv.data.PlaylistRefreshJob
 import dev.personaliptv.data.Recording
@@ -111,6 +113,7 @@ import dev.personaliptv.data.SportsGame
 import dev.personaliptv.data.SportsMatcher
 import dev.personaliptv.data.SportsNavigator
 import dev.personaliptv.data.XtreamSource
+import dev.personaliptv.data.VideoResolution
 import dev.personaliptv.dvr.RecordingRuntime
 import dev.personaliptv.dvr.RecordingService
 import java.text.DateFormat
@@ -210,7 +213,10 @@ class MainActivity : ComponentActivity() {
     private var sportsWarning by mutableStateOf("")
     private var sportsFetchedAt by mutableStateOf(0L)
     private var sportsListingLoadingId by mutableStateOf<String?>(null)
-    private val sportsLookupAttempted = mutableSetOf<String>()
+    private val sportsListingAttempts = mutableMapOf<String, Long>()
+    private val sportsListingInFlight = mutableSetOf<String>()
+    private var sportsListings = emptyMap<String, List<MatchBroadcast>>()
+    private var observedResolutions by mutableStateOf<Map<String, VideoResolution>>(emptyMap())
     private var sportsGeneration = 0
     private var message by mutableStateOf("")
     private var loading by mutableStateOf(false)
@@ -274,6 +280,14 @@ class MainActivity : ComponentActivity() {
                 (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }.toSet()
             }
         }.getOrDefault(emptyMap())
+        observedResolutions = runCatching {
+            val saved = JSONObject(prefs.getString("video_resolutions", "{}").orEmpty())
+            saved.keys().asSequence().take(800).mapNotNull { id ->
+                val value = saved.optJSONArray(id) ?: return@mapNotNull null
+                val resolution = VideoResolution(value.optInt(0), value.optInt(1))
+                if (resolution.valid) id to resolution else null
+            }.toMap()
+        }.getOrDefault(emptyMap())
         logs = runCatching {
             val saved = JSONArray(prefs.getString("playback_log", "[]"))
             (0 until saved.length()).map { saved.getString(it) }
@@ -284,7 +298,8 @@ class MainActivity : ComponentActivity() {
         val defaultMode = if (isTv) ViewingMode.TV else ViewingMode.PHONE
         viewingMode = ViewingMode.entries.firstOrNull { it.name == prefs.getString("viewing_mode", null) } ?: defaultMode
         setContent {
-            CompositionLocalProvider(LocalIsTv provides isTv, LocalBufferPreset provides bufferPreset) {
+            CompositionLocalProvider(LocalIsTv provides isTv, LocalBufferPreset provides bufferPreset,
+                LocalVideoResolutionObserver provides ::rememberVideoResolution) {
                 if (isTv) TvMaterialTheme { AppScreen() }
                 else MobileMaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65D6D1))) { AppScreen() }
             }
@@ -518,30 +533,50 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun refreshSports() {
+    private fun rememberVideoResolution(channelId: String, resolution: VideoResolution) {
+        if (!resolution.valid || observedResolutions[channelId] == resolution) return
+        val updated = (observedResolutions - channelId + (channelId to resolution)).entries.toList().takeLast(800)
+        observedResolutions = updated.associate { it.toPair() }
+        val saved = JSONObject()
+        updated.forEach { (id, value) -> saved.put(id, JSONArray(listOf(value.width, value.height))) }
+        prefs.edit().putString("video_resolutions", saved.toString()).apply()
+    }
+
+    private fun LiveMatch.withSavedBroadcasts(cache: Map<String, List<MatchBroadcast>>): LiveMatch =
+        cache[id]?.let { copy(broadcasts = it, broadcastSource = "LiveSoccerTV") } ?: this
+
+    private fun refreshSports(forceListing: Boolean = false) {
+        if (forceListing) sportsSelectedId?.let(sportsListingAttempts::remove)
         if (sportsLoading) return
         sportsLoading = true
         sportsError = ""
         val generation = ++sportsGeneration
-        sportsLookupAttempted.clear()
-        sportsListingLoadingId = null
         val channelSnapshot = channels
         val aliasSnapshot = sportsAliases
+        val listingSnapshot = sportsListings
         Thread {
             val result = runCatching {
                 val feed = sportsClient.fetch()
-                feed to SportsMatcher.resolve(feed.matches, channelSnapshot, aliasSnapshot)
+                feed to SportsMatcher.resolve(feed.matches.map { it.withSavedBroadcasts(listingSnapshot) },
+                    channelSnapshot, aliasSnapshot)
             }
             runOnUiThread {
                 if (generation != sportsGeneration) return@runOnUiThread
                 sportsLoading = false
                 result.onSuccess { (feed, games) ->
-                    sportsMatches = feed.matches
+                    val ids = feed.matches.map { it.id }.toSet()
+                    val listingsChanged = sportsListings !== listingSnapshot
+                    sportsListings = sportsListings.filterKeys { it in ids }
+                    sportsListingAttempts.keys.retainAll(ids)
+                    sportsMatches = feed.matches.map { it.withSavedBroadcasts(sportsListings) }
                     sportsGames = games
                     sportsWarning = feed.warning
                     sportsFetchedAt = System.currentTimeMillis()
-                    if (channels !== channelSnapshot) rematchCurrentSports()
-                    if (games.none { game -> game.match.id == sportsSelectedId }) sportsSelectedId = null
+                    if (listingsChanged || channels !== channelSnapshot || sportsAliases !== aliasSnapshot) rematchCurrentSports()
+                    if (sportsSelectedId != null && games.none { game -> game.match.id == sportsSelectedId }) {
+                        sportsSelectedId = null
+                        stopPreview()
+                    }
                     sportsSelectedId?.let(::loadSportsListings)
                 }.onFailure {
                     sportsError = (it as? java.io.IOException)?.message ?: "Could not load live sports data"
@@ -552,30 +587,31 @@ class MainActivity : ComponentActivity() {
 
     private fun loadSportsListings(matchId: String) {
         val match = sportsMatches.firstOrNull { it.id == matchId } ?: return
-        if (match.broadcastSource != "ESPN" || !sportsLookupAttempted.add(matchId)) return
-        val generation = sportsGeneration
+        if (matchId in sportsListingInFlight) {
+            sportsListingLoadingId = matchId
+            return
+        }
+        val now = System.currentTimeMillis()
+        val retryAfter = if (matchId in sportsListings) 30 * 60_000L else 5 * 60_000L
+        if (sportsListingAttempts[matchId]?.let { now - it in 0 until retryAfter } == true) return
+        sportsListingAttempts[matchId] = now
+        sportsListingInFlight.add(matchId)
         sportsListingLoadingId = matchId
         sportsWarning = ""
         Thread {
-            val result = runCatching { sportsClient.enrich(match) }
+            val result = runCatching { sportsClient.enrich(match.copy(broadcastSource = "ESPN")) }
             runOnUiThread {
-                if (generation != sportsGeneration) return@runOnUiThread
+                sportsListingInFlight.remove(matchId)
                 if (sportsListingLoadingId == matchId) sportsListingLoadingId = null
+                if (isDestroyed || sportsMatches.none { it.id == matchId }) return@runOnUiThread
                 result.onSuccess { (enriched, warning) ->
-                    sportsWarning = warning
+                    if (sportsSelectedId == matchId) sportsWarning = warning
                     if (enriched.broadcastSource == "ESPN") return@onSuccess
-                    val updated = sportsMatches.map { if (it.id == matchId) enriched else it }
-                    sportsMatches = updated
-                    val channelSnapshot = channels
-                    val aliasSnapshot = sportsAliases
-                    Thread {
-                        val resolved = SportsMatcher.resolve(updated, channelSnapshot, aliasSnapshot)
-                        runOnUiThread {
-                            if (sportsMatches === updated && sportsAliases === aliasSnapshot) sportsGames = resolved
-                        }
-                    }.start()
+                    sportsListings = sportsListings + (matchId to enriched.broadcasts)
+                    sportsMatches = sportsMatches.map { if (it.id == matchId) it.withSavedBroadcasts(sportsListings) else it }
+                    rematchCurrentSports()
                 }.onFailure {
-                    sportsWarning = "International channels unavailable for this match; showing ESPN listings"
+                    if (sportsSelectedId == matchId) sportsWarning = "Could not refresh the international listings for this match"
                 }
             }
         }.start()
@@ -696,8 +732,12 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(screen, selectedChannel) {
             if (screen == "Sports" && selectedChannel == null) {
                 while (true) {
-                    if (System.currentTimeMillis() - sportsFetchedAt > 5 * 60 * 1000L) refreshSports()
-                    delay(60_000)
+                    val now = System.currentTimeMillis()
+                    val liveOrStarting = sportsMatches.any { it.phase == MatchPhase.LIVE ||
+                        (it.phase == MatchPhase.UPCOMING && (it.kickoff ?: Long.MAX_VALUE) <= now + 60_000L) }
+                    val interval = if (liveOrStarting) 60_000L else 5 * 60_000L
+                    if (now - sportsFetchedAt >= interval) refreshSports()
+                    delay(30_000)
                 }
             }
         }
@@ -756,7 +796,7 @@ class MainActivity : ComponentActivity() {
                     onRecordings = { screen = "Recordings"; refreshLists() },
                     onSettings = { screen = "Settings" })
                 screen == "Live TV" || screen == "Favorites" -> LiveList(screen == "Favorites")
-                screen == "Sports" -> SportsScreen(isTv, sportsGames, channels, sportsSelectedId,
+                screen == "Sports" -> SportsScreen(isTv, sportsGames, channels, sportsSelectedId, observedResolutions,
                     sportsCompetitionId, sportsWatchableOnly,
                     previewChannel, previewChannel?.let { selected ->
                         when (RecordingRuntime.channelId) {
@@ -772,7 +812,7 @@ class MainActivity : ComponentActivity() {
                     onMap = { broadcast, channel -> updateSportsAlias(broadcast, channel, true) },
                     onUnmap = { broadcast, channel -> updateSportsAlias(broadcast, channel, false) },
                     onExpand = { previewChannel?.let(::openSportsChannel) },
-                    onPreviewPlayer = { previewPlayer = it }, onRefresh = { refreshSports() },
+                    onPreviewPlayer = { previewPlayer = it }, onRefresh = { refreshSports(forceListing = true) },
                     onSettings = { screen = "Settings" }, onHome = { previewChannel = null; screen = "Home" })
                 screen == "Recordings" -> RecordingList()
                 else -> SettingsScreen()
@@ -804,7 +844,8 @@ class MainActivity : ComponentActivity() {
     private fun openSportsChannel(channel: Channel) {
         val game = sportsGames.firstOrNull { it.match.id == sportsSelectedId }
         val matchChannels = game?.let { selected ->
-            (selected.confirmedChannels + selected.possibleChannels).map { it.channel }.distinctBy { it.id }
+            (selected.byQuality(selected.confirmedChannels, observedResolutions) +
+                selected.byQuality(selected.possibleChannels, observedResolutions)).map { it.channel }
         }.orEmpty().ifEmpty { listOf(channel) }
         openChannel(channel, true, matchChannels)
     }
@@ -961,7 +1002,7 @@ class MainActivity : ComponentActivity() {
             SettingsCard("Sports data") {
                 Text("Sports uses ESPN fixtures and LiveSoccerTV's International TV listings when a match page is found. Listings may be incomplete or change; check uncertain channel matches before playing.",
                     color = Color.LightGray)
-                Button(onClick = { refreshSports() }) { Text("Refresh live matches") }
+                Button(onClick = { refreshSports(forceListing = true) }) { Text("Refresh matches") }
                 Text("Covers ten major first divisions, Argentina, Israel, and UEFA club competitions. Broadcast names are matched to your playlist; a listing does not guarantee the stream is playing that game.",
                     color = Color.LightGray)
             }
@@ -1098,6 +1139,10 @@ class MainActivity : ComponentActivity() {
                 refreshPictureInPicture()
                 val listener = object : Player.Listener {
                     override fun onRenderedFirstFrame() { monitor.onRenderedFirstFrame() }
+
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        channel?.let { rememberVideoResolution(it.id, VideoResolution(videoSize.width, videoSize.height)) }
+                    }
 
                     override fun onEvents(player: Player, events: Player.Events) {
                         monitor.onEvents(recovering())

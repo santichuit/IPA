@@ -62,6 +62,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import dev.personaliptv.data.VideoResolution
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -312,6 +314,7 @@ internal fun TvPreviewPlayer(
     val context = LocalContext.current
     val headers = if (uri == channel.url) channel.headers else emptyMap()
     val preset = LocalBufferPreset.current
+    val observeResolution = LocalVideoResolutionObserver.current
     val sourceUri = remember(uri) { Uri.parse(uri) }
     val hls = sourceUri.path?.endsWith(".m3u8", true) == true
     var playerGeneration by remember(channel.id, uri, headers, preset) { mutableIntStateOf(0) }
@@ -346,6 +349,9 @@ internal fun TvPreviewPlayer(
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() { monitor.onRenderedFirstFrame() }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                observeResolution(channel.id, VideoResolution(videoSize.width, videoSize.height))
+            }
             override fun onEvents(player: Player, events: Player.Events) { monitor.onEvents() }
             override fun onPlayerError(error: PlaybackException) {
                 failed = true

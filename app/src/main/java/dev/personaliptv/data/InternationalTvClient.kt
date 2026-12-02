@@ -26,7 +26,7 @@ internal class InternationalTvClient {
         }
         val matchedUrls = matches.mapNotNull { match -> findPage(match, listings)?.let { match.id to it } }
         val urls = matchedUrls.take(20).toMap()
-        if (urls.isEmpty()) return matches to "No matching International TV pages found for live games"
+        if (urls.isEmpty()) return matches to "No matching International TV page found"
         // Restrict parallelism and reuse pages: opening Sports every five minutes must not refetch them.
         val pool = Executors.newFixedThreadPool(2)
         val tasks = urls.map { (id, path) -> id to pool.submit(Callable {
@@ -49,8 +49,8 @@ internal class InternationalTvClient {
         }
         val warning = when {
             failed > 0 -> "$failed International TV match pages unavailable; ESPN listings shown for them"
-            matchedUrls.size > urls.size -> "International TV lookup limited to 20 live games per refresh"
-            urls.size < matches.size -> "International TV pages were not found for every live game"
+            matchedUrls.size > urls.size -> "International TV lookup limited to 20 fixtures per refresh"
+            urls.size < matches.size -> "International TV pages were not found for every fixture"
             else -> ""
         }
         return enriched to warning

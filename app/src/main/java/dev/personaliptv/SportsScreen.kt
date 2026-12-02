@@ -29,11 +29,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
 import dev.personaliptv.data.Channel
 import dev.personaliptv.data.MatchConfidence
+import dev.personaliptv.data.MatchPhase
 import dev.personaliptv.data.MatchBroadcast
 import dev.personaliptv.data.MatchedChannel
 import dev.personaliptv.data.SportsGame
@@ -49,9 +52,13 @@ import dev.personaliptv.data.SportsCatalog
 import dev.personaliptv.data.SportsMatcher
 import dev.personaliptv.data.SportsNames
 import dev.personaliptv.data.SportsStation
+import dev.personaliptv.data.SportsChannelQuality
+import dev.personaliptv.data.VideoResolution
+import java.util.Date
 
 private val sportsMuted = Color(0xFFB4C8DC)
 private val sportsAccent = Color(0xFF65D6D1)
+internal val LocalVideoResolutionObserver = staticCompositionLocalOf<(String, VideoResolution) -> Unit> { { _, _ -> } }
 
 @Composable
 private fun SportsTile(modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit, content: @Composable () -> Unit) {
@@ -65,17 +72,32 @@ private fun SportsTile(modifier: Modifier = Modifier, selected: Boolean = false,
 
 @Composable
 private fun GameRow(game: SportsGame, selected: Boolean, onClick: () -> Unit) {
+    val match = game.match
+    val context = LocalContext.current
+    val timeLabel = when (match.phase) {
+        MatchPhase.LIVE -> match.minute?.let { "LIVE ${it.trimEnd('\'', '′')}′" }
+            ?: "LIVE · ${match.status.ifBlank { "In progress" }}"
+        MatchPhase.UPCOMING -> match.kickoff?.let { android.text.format.DateFormat.getTimeFormat(context).format(Date(it)) }
+            ?: "Scheduled"
+        MatchPhase.COMPLETED -> match.status.ifBlank { "Final" }
+        MatchPhase.OTHER -> match.status.ifBlank { "Pending" }
+    }
     SportsTile(modifier = Modifier.fillMaxWidth().height(82.dp), selected = selected, onClick = onClick) {
         Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.Center) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(game.match.competition.name, color = sportsAccent, fontSize = 12.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(if (game.match.minute.isNullOrBlank()) game.match.status else "${game.match.minute}′",
+                Text(timeLabel,
                     color = Color(0xFFFFD875), fontSize = 12.sp)
             }
-            Text("${game.match.home}  ${game.match.homeScore ?: "–"} : ${game.match.awayScore ?: "–"}  ${game.match.away}",
+            val score = if (match.homeScore != null && match.awayScore != null)
+                "${match.homeScore} : ${match.awayScore}" else "vs"
+            Text("${match.home}  $score  ${match.away}",
                 color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${game.playableCount} in your list · ${game.match.broadcasts.size} web broadcasts",
+            val channelSummary = if (game.playableCount == 0 && match.broadcastSource == "ESPN")
+                "Open for channel listings"
+            else "${game.playableCount} in your list · ${match.broadcasts.size} web broadcasts"
+            Text(channelSummary,
                 color = sportsMuted, fontSize = 12.sp)
         }
     }
@@ -102,14 +124,17 @@ private fun StationRows(station: SportsStation, onFindChannel: (MatchBroadcast) 
 }
 
 @Composable
-private fun ChannelRow(matched: MatchedChannel, onChannel: (Channel) -> Unit, onUnmap: () -> Unit) {
+private fun ChannelRow(matched: MatchedChannel, observed: VideoResolution?,
+                       onChannel: (Channel) -> Unit, onUnmap: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         SportsTile(modifier = Modifier.weight(1f).height(52.dp), onClick = { onChannel(matched.channel) }) {
             Row(Modifier.fillMaxSize().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("▶", color = sportsAccent, fontSize = 17.sp)
                 Spacer(Modifier.width(9.dp))
-                Text(matched.channel.name, color = Color.White, modifier = Modifier.weight(1f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f)) {
+                    Text(matched.channel.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(SportsChannelQuality.of(matched.channel, observed).label, color = sportsMuted, fontSize = 11.sp)
+                }
                 Text(when (matched.confidence) {
                     MatchConfidence.MAPPED -> "YOURS"
                     MatchConfidence.STRONG -> "MATCH"
@@ -127,6 +152,7 @@ private fun ChannelRow(matched: MatchedChannel, onChannel: (Channel) -> Unit, on
 @Composable
 fun SportsScreen(
     isTv: Boolean, games: List<SportsGame>, channels: List<Channel>, selectedId: String?,
+    observed: Map<String, VideoResolution>,
     competitionId: String?, watchableOnly: Boolean,
     preview: Channel?, previewUri: String?, loading: Boolean, listingLoadingId: String?,
     error: String, warning: String, fetchedAt: Long,
@@ -139,7 +165,7 @@ fun SportsScreen(
     var mappingStation by remember { mutableStateOf<MatchBroadcast?>(null) }
     var mappingQuery by remember { mutableStateOf("") }
     var allCountries by remember { mutableStateOf(false) }
-    var showBroadcasters by remember { mutableStateOf(false) }
+    var broadcasterPreference by remember(selectedId) { mutableStateOf<Boolean?>(null) }
     fun stationsFor(game: SportsGame): List<SportsStation> = if (allCountries) game.stations else
         game.stations.filter { station ->
             station.channels.isNotEmpty() || SportsNames.country(station.broadcast.country) in
@@ -181,6 +207,9 @@ fun SportsScreen(
     val visible = games.filter { (competitionId == null || it.match.competition.id == competitionId) &&
         (!watchableOnly || it.playableCount > 0) }
     val selected = visible.firstOrNull { it.match.id == selectedId }
+    val confirmed = remember(selected, observed) { selected?.byQuality(selected.confirmedChannels, observed).orEmpty() }
+    val possible = remember(selected, observed) { selected?.byQuality(selected.possibleChannels, observed).orEmpty() }
+    val showBroadcasters = broadcasterPreference ?: (confirmed.isEmpty() || selected?.match?.phase == MatchPhase.UPCOMING)
     val matchListState = rememberLazyListState()
     LaunchedEffect(selected?.match?.id) {
         val position = visible.indexOfFirst { it.match.id == selected?.match?.id }
@@ -195,7 +224,7 @@ fun SportsScreen(
             Spacer(Modifier.weight(1f))
             SportsTile(selected = !watchableOnly, modifier = Modifier.width(if (isTv) 100.dp else 65.dp).height(43.dp),
                 onClick = { onWatchableOnly(false) }) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("All live", color = Color.White, fontSize = 13.sp) }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Today", color = Color.White, fontSize = 13.sp) }
             }
             SportsTile(selected = watchableOnly, modifier = Modifier.width(if (isTv) 130.dp else 88.dp).height(43.dp),
                 onClick = { onWatchableOnly(true) }) {
@@ -226,7 +255,7 @@ fun SportsScreen(
                 }
             }
         }
-        if (loading) Text("Updating live matches…", color = sportsMuted, modifier = Modifier.padding(top = 7.dp))
+        if (loading) Text("Updating matches…", color = sportsMuted, modifier = Modifier.padding(top = 7.dp))
         if (error.isNotBlank()) Text(error, color = Color(0xFFFFD875), modifier = Modifier.padding(top = 7.dp))
         if (warning.isNotBlank()) Text(warning, color = Color(0xFFFFD875), fontSize = 12.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
@@ -237,9 +266,9 @@ fun SportsScreen(
         Spacer(Modifier.height(10.dp))
         if (visible.isEmpty() && !loading) {
             Text(when {
-                error.isNotBlank() -> "Live matches are unavailable. Check the connection and refresh."
-                watchableOnly && games.isNotEmpty() -> "No mapped channels for live matches. Switch to All live."
-                else -> "No live matches in the selected competitions right now."
+                error.isNotBlank() -> "Matches are unavailable. Check the connection and refresh."
+                watchableOnly && games.isNotEmpty() -> "No known playlist matches in this view. Select Today to see all fixtures."
+                else -> "No matches today in the selected competitions."
             }, color = sportsMuted)
         } else if (isTv) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -261,8 +290,11 @@ fun SportsScreen(
                             Text("Select a match to see its channels", color = sportsMuted,
                                 modifier = Modifier.padding(top = 12.dp))
                         } else {
-                            Text("WATCH ON YOUR PLAYLIST", color = sportsAccent, fontSize = 13.sp,
+                            Text("LISTED PLAYLIST CHANNELS", color = sportsAccent, fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                            Text("* From playlist label · dimensions were seen in playback", color = sportsMuted, fontSize = 11.sp)
+                            if (selected.match.phase == MatchPhase.UPCOMING)
+                                Text("The match has not started yet.", color = sportsMuted, fontSize = 12.sp)
                         }
                         if (selected != null && !selected.match.broadcastsAvailable)
                             Text("Broadcast lookup unavailable. Refresh to retry.", color = Color(0xFFFFD875))
@@ -270,19 +302,19 @@ fun SportsScreen(
                             Text("No confirmed channel in your playlist for this match.", color = sportsMuted)
                     }
                     if (selected != null) {
-                        items(selected.confirmedChannels, key = { "confirmed:${it.channel.id}" }) { matched ->
-                            ChannelRow(matched, onChannel, { onUnmap(matched.broadcast, matched.channel) })
+                        items(confirmed, key = { "confirmed:${it.channel.id}" }) { matched ->
+                            ChannelRow(matched, observed[matched.channel.id], onChannel, { onUnmap(matched.broadcast, matched.channel) })
                         }
                         if (selected.possibleChannels.isNotEmpty()) item {
                             Text("POSSIBLE CHANNELS · CHECK BEFORE WATCHING", color = Color(0xFFFFD875),
                                 fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
-                        items(selected.possibleChannels, key = { "possible:${it.channel.id}" }) { matched ->
-                            ChannelRow(matched, onChannel, { onUnmap(matched.broadcast, matched.channel) })
+                        items(possible, key = { "possible:${it.channel.id}" }) { matched ->
+                            ChannelRow(matched, observed[matched.channel.id], onChannel, { onUnmap(matched.broadcast, matched.channel) })
                         }
                         item {
                             SportsTile(modifier = Modifier.fillMaxWidth().height(42.dp),
-                                onClick = { showBroadcasters = !showBroadcasters }) {
+                                onClick = { broadcasterPreference = !showBroadcasters }) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text(if (showBroadcasters) "Hide international broadcasters"
                                         else "Browse international broadcasters", color = Color.White, fontSize = 12.sp)
@@ -311,7 +343,7 @@ fun SportsScreen(
                         else if (previewUri == null) Text("Preview unavailable while recording another channel", color = sportsMuted)
                         else TvPreviewPlayer(preview, previewUri, onPreviewPlayer)
                     }
-                    Text(preview?.name ?: "Live football", color = Color.White, fontSize = 19.sp,
+                    Text(preview?.name ?: "Today's football", color = Color.White, fontSize = 19.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (preview != null) SportsTile(modifier = Modifier.fillMaxWidth().height(50.dp), onClick = onExpand) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -328,8 +360,11 @@ fun SportsScreen(
                     }
                     if (selected?.match?.id == game.match.id) {
                         item(key = "${game.match.id}:source") {
-                            Text("WATCH ON YOUR PLAYLIST · ${game.match.broadcastSource}", color = sportsAccent,
+                            Text("LISTED PLAYLIST CHANNELS · ${game.match.broadcastSource}", color = sportsAccent,
                                 fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("* From playlist label · dimensions were seen in playback", color = sportsMuted, fontSize = 11.sp)
+                            if (game.match.phase == MatchPhase.UPCOMING)
+                                Text("The match has not started yet.", color = sportsMuted, fontSize = 12.sp)
                             if (game.match.id == listingLoadingId)
                                 Text("Finding international channels…", color = sportsMuted, fontSize = 12.sp)
                         }
@@ -338,19 +373,19 @@ fun SportsScreen(
                             else if (game.confirmedChannels.isEmpty())
                                 Text("No confirmed channel in your playlist for this match.", color = sportsMuted)
                         }
-                        items(game.confirmedChannels, key = { "${game.match.id}:confirmed:${it.channel.id}" }) { matched ->
-                            ChannelRow(matched, onChannel, { onUnmap(matched.broadcast, matched.channel) })
+                        items(confirmed, key = { "${game.match.id}:confirmed:${it.channel.id}" }) { matched ->
+                            ChannelRow(matched, observed[matched.channel.id], onChannel, { onUnmap(matched.broadcast, matched.channel) })
                         }
                         if (game.possibleChannels.isNotEmpty()) item(key = "${game.match.id}:possible-heading") {
                             Text("POSSIBLE CHANNELS · CHECK BEFORE WATCHING", color = Color(0xFFFFD875),
                                 fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
-                        items(game.possibleChannels, key = { "${game.match.id}:possible:${it.channel.id}" }) { matched ->
-                            ChannelRow(matched, onChannel, { onUnmap(matched.broadcast, matched.channel) })
+                        items(possible, key = { "${game.match.id}:possible:${it.channel.id}" }) { matched ->
+                            ChannelRow(matched, observed[matched.channel.id], onChannel, { onUnmap(matched.broadcast, matched.channel) })
                         }
                         item(key = "${game.match.id}:broadcasters-toggle") {
                             SportsTile(modifier = Modifier.fillMaxWidth().height(42.dp),
-                                onClick = { showBroadcasters = !showBroadcasters }) {
+                                onClick = { broadcasterPreference = !showBroadcasters }) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text(if (showBroadcasters) "Hide international broadcasters"
                                         else "Browse international broadcasters", color = Color.White, fontSize = 12.sp)

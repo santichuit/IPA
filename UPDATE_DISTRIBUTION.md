@@ -1,6 +1,6 @@
 # APK updates through GitHub Releases
 
-**Current release:** [Personal IPTV v0.13.11](https://github.com/santichuit/IPA/releases/tag/v28). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
+**Current release:** [Personal IPTV v0.13.12](https://github.com/santichuit/IPA/releases/tag/v29). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
 
 The app checks `https://github.com/santichuit/IPA/releases/latest/download/latest.json` when opened and at most once every six hours. The Home screen shows a new version when one is available. Settings can check immediately, download, verify, and open Android's installer.
 
@@ -37,6 +37,8 @@ Version 0.13.9 adds channel names and separate playback diagnostics for both pla
 Version 0.13.10 detects missing video output while the playback clock advances, logs the first rendered frame from each player, and can restart a stalled video player while keeping its learned Adaptive target.
 
 Version 0.13.11 refreshes a saved remote M3U or Xtream source daily when Android can schedule network access. The current playlist stays available if refresh fails, and favorites survive for channels with matching IDs. Player diagnostics label incoming traffic as an average over roughly ten seconds.
+
+Version 0.13.12 shows today's football fixtures in the device time zone. Open a match for its channel listings. Live matches show the source's game clock where available, and playlist channels rank by last observed video resolution or an estimate from the channel name.
 
 ## Publish
 

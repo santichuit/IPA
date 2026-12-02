@@ -6,11 +6,8 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -25,8 +22,9 @@ class SportsClient {
     }
 
     fun fetch(): SportsFeed {
-        val dates = utcDates()
-        val pool = Executors.newFixedThreadPool(6)
+        val today = SportsToday(Instant.now(), ZoneId.systemDefault())
+        val dates = today.espnDates
+        val pool = Executors.newFixedThreadPool(8)
         val failures = mutableListOf<String>()
         val matches = try {
             val requests = SportsCatalog.competitions.flatMap { competition ->
@@ -41,7 +39,7 @@ class SportsClient {
                     failures += competition.name
                     null
                 }
-                if (json == null) emptyList() else parseEvents(json, competition)
+                if (json == null) emptyList() else parseEvents(json, competition, today)
             }
         } finally { pool.shutdownNow() }
         if (matches.isEmpty() && failures.size == SportsCatalog.competitions.size * dates.size)
@@ -53,21 +51,23 @@ class SportsClient {
         return SportsFeed(matches.distinctBy { it.id }, warning)
     }
 
-    private fun utcDates(): List<String> {
-        val now = System.currentTimeMillis()
-        val format = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        val today = format.format(Date(now))
-        val hour = SimpleDateFormat("HH", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-            .format(Date(now)).toInt()
-        return if (hour < 4) listOf(today, format.format(Date(now - 24 * 60 * 60 * 1000L))) else listOf(today)
-    }
-
-    private fun parseEvents(json: JSONObject, competition: SportsCompetition): List<LiveMatch> {
+    private fun parseEvents(json: JSONObject, competition: SportsCompetition, today: SportsToday): List<LiveMatch> {
         val events = json.optJSONArray("events") ?: JSONArray()
         return (0 until events.length()).mapNotNull { index ->
             val event = events.optJSONObject(index) ?: return@mapNotNull null
-            val state = event.optJSONObject("status")?.optJSONObject("type")?.optString("state")
-            if (state != "in") return@mapNotNull null
+            val status = event.optJSONObject("status") ?: return@mapNotNull null
+            val type = status.optJSONObject("type") ?: return@mapNotNull null
+            val stateName = type.optString("name")
+            val phase = when {
+                stateName in setOf("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_CANCELLED", "STATUS_ABANDONED", "STATUS_SUSPENDED") ->
+                    MatchPhase.OTHER
+                type.optString("state") == "pre" && stateName == "STATUS_SCHEDULED" -> MatchPhase.UPCOMING
+                type.optString("state") == "in" -> MatchPhase.LIVE
+                type.optString("state") == "post" -> MatchPhase.COMPLETED
+                else -> MatchPhase.OTHER
+            }
+            val kickoff = SportsToday.kickoff(event.optString("date"))
+            if (!today.includes(kickoff, phase)) return@mapNotNull null
             val id = event.optString("id").takeIf { it.matches(Regex("\\d{1,20}")) } ?: return@mapNotNull null
             val match = event.optJSONArray("competitions")?.optJSONObject(0) ?: return@mapNotNull null
             val competitors = match.optJSONArray("competitors") ?: JSONArray()
@@ -81,12 +81,15 @@ class SportsClient {
                 id = id, competition = competition, sourceLeague = competition.name,
                 home = home.optJSONObject("team")?.optString("displayName").orEmpty(),
                 away = away.optJSONObject("team")?.optString("displayName").orEmpty(),
-                homeScore = home.optString("score").takeIf { it.isNotBlank() },
-                awayScore = away.optString("score").takeIf { it.isNotBlank() },
-                status = event.optJSONObject("status")?.optJSONObject("type")?.optString("shortDetail").orEmpty(),
-                minute = event.optJSONObject("status")?.optString("displayClock")?.takeIf { it.isNotBlank() },
+                homeScore = home.optString("score").takeIf { phase != MatchPhase.UPCOMING && it.isNotBlank() },
+                awayScore = away.optString("score").takeIf { phase != MatchPhase.UPCOMING && it.isNotBlank() },
+                status = type.optString("shortDetail"),
+                minute = status.optString("displayClock").takeIf { clock ->
+                    phase == MatchPhase.LIVE && stateName !in setOf("STATUS_HALFTIME", "STATUS_END_PERIOD", "STATUS_DELAYED") &&
+                        clock.matches(Regex("""\d+['′]?(?:\+\d+['′]?)?"""))
+                },
                 broadcasts = broadcasts, broadcastsAvailable = true,
-                kickoff = runCatching { Instant.parse(event.optString("date")).toEpochMilli() }.getOrNull()
+                kickoff = kickoff, phase = phase
             )
         }
     }

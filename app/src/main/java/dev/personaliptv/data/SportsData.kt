@@ -49,8 +49,11 @@ data class LiveMatch(
     val broadcasts: List<MatchBroadcast>,
     val broadcastsAvailable: Boolean = false,
     val kickoff: Long? = null,
-    val broadcastSource: String = "ESPN"
+    val broadcastSource: String = "ESPN",
+    val phase: MatchPhase = MatchPhase.LIVE
 )
+
+enum class MatchPhase { LIVE, UPCOMING, COMPLETED, OTHER }
 
 data class SportsFeed(val matches: List<LiveMatch>, val warning: String)
 
@@ -63,15 +66,19 @@ enum class MatchConfidence { MAPPED, STRONG, POSSIBLE }
 data class SportsStation(val broadcast: MatchBroadcast, val channels: List<MatchedChannel>)
 
 data class SportsGame(val match: LiveMatch, val stations: List<SportsStation>) {
-    val confirmedChannels: List<MatchedChannel> get() = stations.flatMap { it.channels }
+    val confirmedChannels: List<MatchedChannel> = stations.flatMap { it.channels }
         .filter { it.confidence != MatchConfidence.POSSIBLE }.distinctBy { it.channel.id }
         .sortedWith(compareBy<MatchedChannel> { !it.channel.favorite }.thenBy { it.channel.name })
-    val possibleChannels: List<MatchedChannel> get() = stations.flatMap { it.channels }
+    val possibleChannels: List<MatchedChannel> = stations.flatMap { it.channels }
         .filter { possible ->
             possible.confidence == MatchConfidence.POSSIBLE &&
                 confirmedChannels.none { it.channel.id == possible.channel.id }
         }.distinctBy { it.channel.id }.sortedBy { it.channel.name }
     val playableCount: Int get() = confirmedChannels.size
+
+    internal fun byQuality(list: List<MatchedChannel>, observed: Map<String, VideoResolution>): List<MatchedChannel> =
+        list.map { it to SportsChannelQuality.of(it.channel, observed[it.channel.id]).height }
+            .sortedByDescending { it.second }.map { it.first }
 }
 
 object SportsNames {
@@ -114,7 +121,7 @@ object SportsNames {
     }
 
     fun station(value: String): String {
-        val words = normalize(value).replace(Regex("(?<=\\p{L})(?=\\d)"), " ")
+        val words = normalize(SportsChannelQuality.withoutHints(value)).replace(Regex("(?<=\\p{L})(?=\\d)"), " ")
             .split(' ').filter { it.isNotBlank() }.toMutableList()
         if (words.size > 1 && (words.first() in playlistPrefixes ||
                     countryAliases[words.first()] != null)) words.removeAt(0)
@@ -126,6 +133,9 @@ object SportsNames {
 object SportsMatcher {
     private data class PreparedChannel(val channel: Channel, val station: String, val country: String?,
                                        val numbers: List<String>, val plusBrand: Boolean)
+    private data class PreparedPlaylist(val channels: List<Channel>, val byId: Map<String, Channel>,
+                                        val byFirst: Map<Char?, List<PreparedChannel>>)
+    @Volatile private var lastPlaylist: PreparedPlaylist? = null
 
     private fun prepare(channel: Channel): PreparedChannel {
         val station = SportsNames.station(channel.name)
@@ -145,19 +155,19 @@ object SportsMatcher {
         "${broadcast.id.ifBlank { SportsNames.normalize(broadcast.station) }}|${SportsNames.normalize(broadcast.country)}"
 
     fun resolve(matches: List<LiveMatch>, channels: List<Channel>, aliases: Map<String, Set<String>> = emptyMap()): List<SportsGame> {
-        val prepared = channels.map(::prepare)
-        val byId = channels.associateBy { it.id }
-        val byFirst = prepared.groupBy { it.station.firstOrNull() }
+        val playlist = lastPlaylist?.takeIf { it.channels === channels }
+            ?: PreparedPlaylist(channels, channels.associateBy { it.id },
+                channels.map(::prepare).groupBy { it.station.firstOrNull() }).also { lastPlaylist = it }
         val matchedStations = HashMap<String, List<MatchedChannel>>()
         return matches.map { match ->
             SportsGame(match, match.broadcasts.map { broadcast ->
-                val manual = aliases[broadcastKey(broadcast)].orEmpty().mapNotNull { id -> byId[id] }
+                val manual = aliases[broadcastKey(broadcast)].orEmpty().mapNotNull { id -> playlist.byId[id] }
                     .map { MatchedChannel(it, broadcast, MatchConfidence.MAPPED) }
                 val automatic = matchedStations.getOrPut(broadcastKey(broadcast)) {
                     val first = SportsNames.station(broadcast.station).firstOrNull()
-                    val candidates = byFirst[first].orEmpty() +
+                    val candidates = playlist.byFirst[first].orEmpty() +
                         if (SportsNames.country(broadcast.country) == "israel" &&
-                            SportsNames.station(broadcast.station).startsWith("sport ")) byFirst['y'].orEmpty()
+                            SportsNames.station(broadcast.station).startsWith("sport ")) playlist.byFirst['y'].orEmpty()
                         else emptyList()
                     this.matchPrepared(broadcast, candidates)
                 }.map { it.copy(broadcast = broadcast) }
@@ -167,8 +177,8 @@ object SportsMatcher {
                 }.thenBy { !it.channel.favorite }.thenBy { it.channel.name }))
             }.sortedWith(compareBy<SportsStation> { it.channels.none { channel -> channel.confidence != MatchConfidence.POSSIBLE } }
                 .thenBy { it.broadcast.country }.thenBy { it.broadcast.station }))
-        }.sortedWith(compareByDescending<SportsGame> { it.playableCount > 0 }.thenBy { it.match.competition.name }
-            .thenBy { it.match.home })
+        }.sortedWith(compareBy<SportsGame> { it.match.phase.ordinal }
+            .thenBy { it.match.kickoff ?: Long.MAX_VALUE }.thenBy { it.match.competition.name }.thenBy { it.match.home })
     }
 
     fun match(broadcast: MatchBroadcast, channels: List<Channel>): List<MatchedChannel> =
