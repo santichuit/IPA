@@ -9,7 +9,6 @@ import android.provider.Settings
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
@@ -439,12 +438,13 @@ class MainActivity : ComponentActivity() {
         }.onFailure { updateStatus = "Could not open Android's package installer" }
     }
 
-    private fun logEvent(event: String, sessionId: String = playbackSessionId, preset: BufferPreset = bufferPreset) {
+    private fun logEvent(event: String, sessionId: String = playbackSessionId, preset: BufferPreset = bufferPreset,
+                         playback: PlaybackLogContext? = null) {
         // Callers pass only fixed labels or Media3 error codes. Never store stream URLs or exception messages.
         val entry = "${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())}  $event"
         logs = (logs + entry).takeLast(200)
         prefs.edit().putString("playback_log", JSONArray(logs).toString()).apply()
-        runCatching { PlaybackTelemetry.send(event, sessionId, preset) }
+        runCatching { PlaybackTelemetry.send(event, sessionId, preset, playback) }
     }
 
     private fun updateImmersiveMode(enabled: Boolean) {
@@ -923,7 +923,7 @@ class MainActivity : ComponentActivity() {
             Text("Retries temporary network failures up to five times. Authentication or decoder failures need manual action.", color = Color.LightGray)
             }
             SettingsCard("Playback logs") {
-            Text("Recent events stay on this device. Sanitized app and playback events go to Sentry with this device's public IP and anonymous client ID. URLs, credentials and exception messages are excluded.", color = Color.LightGray)
+            Text("Recent events stay on this device. Sentry receives playback diagnostics, channel labels, public IP and anonymous client ID.", color = Color.LightGray)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { showLogs = !showLogs }) { Text(if (showLogs) "Hide logs" else "Show logs (${logs.size})") }
                 Button(onClick = { logs = emptyList(); prefs.edit().remove("playback_log").apply() }) { Text("Clear logs") }
@@ -986,15 +986,17 @@ class MainActivity : ComponentActivity() {
         } else {
             val context = LocalContext.current
             val chosenPreset = bufferPreset
+            val sourceUri = remember(uri) { Uri.parse(uri) }
+            val hls = isRecording || sourceUri.path?.endsWith(".m3u8", true) == true
             val adaptiveEnabled = !isRecording && usesAdaptiveLiveBuffer(chosenPreset, uri)
-            val loadControl = remember(uri, headers, chosenPreset, isRecording) {
+            val loadControl = remember(channel?.id, uri, headers, chosenPreset, isRecording) {
                 streamLoadControl(chosenPreset, adaptiveEnabled)
             }
             val adaptiveBuffer = loadControl as? AdaptiveLiveBuffer
-            val health = remember(uri, headers, bufferPreset) {
+            val health = remember(loadControl) {
                 val source = when {
                     isRecording -> PlaybackSource.LOCAL
-                    Uri.parse(uri).host in setOf("127.0.0.1", "localhost") -> PlaybackSource.RELAY
+                    sourceUri.host in setOf("127.0.0.1", "localhost") -> PlaybackSource.RELAY
                     else -> PlaybackSource.DIRECT
                 }
                 PlaybackHealthTracker(context, source)
@@ -1006,39 +1008,34 @@ class MainActivity : ComponentActivity() {
                 ExoPlayer.Builder(context).setLoadControl(loadControl)
                     .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(data)).build()
             }
-            var playbackError by remember(uri) { mutableStateOf("") }
-            var playbackState by remember(uri) { mutableStateOf("Connecting") }
-            var bufferEvents by remember(uri) { mutableIntStateOf(0) }
-            var bufferStartedAt by remember(uri) { mutableStateOf<Long?>(null) }
-            var lastBufferSeconds by remember(uri) { mutableIntStateOf(0) }
-            var bufferedSeconds by remember(uri) { mutableIntStateOf(0) }
+            var playbackError by remember(player) { mutableStateOf("") }
+            var playbackState by remember(player) { mutableStateOf("Connecting") }
+            var bufferEvents by remember(player) { mutableIntStateOf(0) }
+            var bufferStartedAt by remember(player) { mutableStateOf<Long?>(null) }
+            var lastBufferSeconds by remember(player) { mutableIntStateOf(0) }
+            var bufferedSeconds by remember(player) { mutableIntStateOf(0) }
             var incomingKbps by remember(player) { mutableIntStateOf(0) }
             var healthSnapshot by remember(player) { mutableStateOf<PlaybackHealthSnapshot?>(null) }
-            var retryAttempt by remember(uri) { mutableIntStateOf(0) }
-            var readySince by remember(uri) { mutableStateOf<Long?>(null) }
-            var stallReconnectPending by remember(uri) { mutableStateOf(false) }
-            var hasPlayed by remember(uri) { mutableStateOf(false) }
+            var retryAttempt by remember(player) { mutableIntStateOf(0) }
+            var readySince by remember(player) { mutableStateOf<Long?>(null) }
+            var stallReconnectPending by remember(player) { mutableStateOf(false) }
+            var hasPlayed by remember(player) { mutableStateOf(false) }
             var paused by remember(player) { mutableStateOf(false) }
-            val continuity = remember(player) { PlaybackContinuity() }
-            val sessionId = remember(player) { playbackSessionId }
-            var actuallyPlayed by remember(player) { mutableStateOf(false) }
-            var adaptiveTarget by remember(player) { mutableIntStateOf(adaptiveBuffer?.targetSeconds ?: 0) }
-            fun sampleContinuity() {
-                if (isRecording) return
-                if (player.isPlaying) actuallyPlayed = true
-                val phase = when {
-                    player.isPlaying -> PlaybackContinuity.Phase.PLAYING
-                    actuallyPlayed && !paused && player.playWhenReady &&
-                        (player.playbackState == Player.STATE_BUFFERING || stallReconnectPending ||
-                            (playbackError.isNotBlank() && retryAttempt > 0)) -> PlaybackContinuity.Phase.INTERRUPTED
-                    else -> PlaybackContinuity.Phase.IDLE
+            val emitPlayback = remember(player) {
+                val sessionId = UUID.randomUUID().toString()
+                val slot = if (isRecording) PlaybackSlot.RECORDING else PlaybackSlot.PRIMARY
+                val delivery = when {
+                    isRecording -> PlaybackDelivery.RECORDING
+                    hls -> PlaybackDelivery.HLS
+                    else -> PlaybackDelivery.PROGRESSIVE
                 }
-                continuity.update(phase, SystemClock.elapsedRealtime())
+                val logContext = PlaybackLogContext.create(channel, slot, delivery, playbackSessionId)
+                val emit: (String) -> Unit = { logEvent(it, sessionId, chosenPreset, logContext) }
+                emit
             }
-            fun reportContinuity() {
-                val mode = if (adaptiveEnabled) "adaptive" else "fixed"
-                continuity.drain(mode)?.let { logEvent(it, sessionId, chosenPreset) }
-            }
+            val monitor = remember(player) { PlaybackSessionMonitor(player, health, adaptiveBuffer, emitPlayback) }
+            var adaptiveTarget by remember(player) { mutableIntStateOf(adaptiveBuffer?.targetSeconds ?: 0) }
+            fun recovering() = !paused && (stallReconnectPending || (playbackError.isNotBlank() && retryAttempt > 0))
             val reconnect: () -> Unit = {
                 paused = false
                 playbackError = ""
@@ -1048,7 +1045,7 @@ class MainActivity : ComponentActivity() {
                 player.stop()
                 player.prepare()
                 player.playWhenReady = true
-                logEvent("Manual reconnect")
+                emitPlayback("Manual reconnect")
             }
             DisposableEffect(player, uri) {
                 activePlayer = player
@@ -1056,7 +1053,7 @@ class MainActivity : ComponentActivity() {
                 refreshPictureInPicture()
                 val listener = object : Player.Listener {
                     override fun onEvents(player: Player, events: Player.Events) {
-                        sampleContinuity()
+                        monitor.onEvents(recovering())
                     }
                     override fun onPlaybackStateChanged(state: Int) {
                         playbackState = when (state) {
@@ -1068,15 +1065,12 @@ class MainActivity : ComponentActivity() {
                         if (state == Player.STATE_BUFFERING && bufferStartedAt == null) {
                             bufferStartedAt = System.currentTimeMillis()
                             if (hasPlayed) bufferEvents++
-                            logEvent(if (hasPlayed) "Playback buffering" else "Initial buffer")
-                            if (hasPlayed) logEvent(health.snapshot(player, incomingKbps).event("start"))
                         }
                         if (state == Player.STATE_READY) {
                             val started = bufferStartedAt
                             if (started != null) {
                                 val waitSeconds = ((System.currentTimeMillis() - started) / 1000).toInt()
                                 if (hasPlayed) lastBufferSeconds = waitSeconds
-                                logEvent(if (hasPlayed) "Playback resumed after ${waitSeconds}s" else "Playback started after ${waitSeconds}s")
                                 bufferStartedAt = null
                             }
                             if (readySince == null) readySince = System.currentTimeMillis()
@@ -1087,9 +1081,8 @@ class MainActivity : ComponentActivity() {
                     override fun onPlayerError(error: PlaybackException) {
                         playbackError = error.errorCodeName
                         playbackState = "Error"
-                        val snapshot = health.snapshot(player, incomingKbps)
-                        logEvent("Playback error: ${error.errorCodeName}")
-                        logEvent(snapshot.event("error"))
+                        val snapshot = monitor.snapshot()
+                        monitor.onError(error, snapshot)
                         val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                         val retryable = PlaybackRecovery.shouldRetry(error.errorCodeName, httpStatus)
                         if (autoReconnect && retryable && retryAttempt < 5) {
@@ -1103,7 +1096,7 @@ class MainActivity : ComponentActivity() {
                 player.addListener(listener)
                 player.addAnalyticsListener(health.analyticsListener)
                 val mime = when {
-                    isRecording || Uri.parse(uri).path?.endsWith(".m3u8", true) == true -> MimeTypes.APPLICATION_M3U8
+                    hls -> MimeTypes.APPLICATION_M3U8
                     uri.contains("127.0.0.1") -> MimeTypes.VIDEO_MP2T
                     else -> null
                 }
@@ -1111,8 +1104,7 @@ class MainActivity : ComponentActivity() {
                 player.prepare()
                 player.playWhenReady = true
                 onDispose {
-                    continuity.update(PlaybackContinuity.Phase.IDLE, SystemClock.elapsedRealtime())
-                    reportContinuity()
+                    monitor.close()
                     player.removeListener(listener)
                     player.removeAnalyticsListener(health.analyticsListener)
                     if (activePlayer === player) {
@@ -1123,28 +1115,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(player) {
-                val byteSamples = ArrayDeque<Pair<Long, Long>>()
-                var reportAt = SystemClock.elapsedRealtime() + 300_000
                 while (true) {
-                    val now = SystemClock.elapsedRealtime()
-                    val totalBytes = health.totalBytes()
-                    byteSamples.addLast(now to totalBytes)
-                    while (byteSamples.size > 1 && now - byteSamples.first().first > 10_000) byteSamples.removeFirst()
-                    val oldest = byteSamples.first()
-                    incomingKbps = if (now == oldest.first) 0 else
-                        (((totalBytes - oldest.second) * 8) / (now - oldest.first)).toInt().coerceAtLeast(0)
-                    val snapshot = health.snapshot(player, incomingKbps)
+                    val snapshot = monitor.poll(recovering())
+                    incomingKbps = snapshot.incomingKbps
                     healthSnapshot = snapshot
                     bufferedSeconds = snapshot.bufferedSeconds
-                    if (adaptiveBuffer != null && adaptiveBuffer.targetSeconds != adaptiveTarget) {
-                        adaptiveTarget = adaptiveBuffer.targetSeconds
-                        logEvent("Adaptive cushion: target=${adaptiveTarget}s", sessionId, chosenPreset)
-                    }
-                    if (now >= reportAt) {
-                        sampleContinuity()
-                        reportContinuity()
-                        reportAt = now + 300_000
-                    }
+                    adaptiveTarget = adaptiveBuffer?.targetSeconds ?: 0
                     if (readySince != null && System.currentTimeMillis() - readySince!! > 30_000) retryAttempt = 0
                     val fillingCushion = adaptiveEnabled && snapshot.bufferedSeconds >= 2 &&
                         (snapshot.byteAgeSeconds ?: Int.MAX_VALUE) <= 3
@@ -1158,8 +1134,8 @@ class MainActivity : ComponentActivity() {
                         bufferStartedAt = null
                         stallReconnectPending = true
                         retryAttempt++
-                        logEvent("Buffer stalled; reconnect requested")
-                        logEvent(health.snapshot(player, incomingKbps).event("stall"))
+                        emitPlayback("Buffer stalled; reconnect requested")
+                        emitPlayback(snapshot.event("stall"))
                         player.stop()
                     }
                     delay(1_000)
@@ -1169,7 +1145,7 @@ class MainActivity : ComponentActivity() {
                 if (!paused && retryAttempt > 0 && (playbackError.isNotBlank() || stallReconnectPending)) {
                     val waitSeconds = listOf(2, 4, 8, 16, 30)[retryAttempt - 1]
                     playbackState = "Reconnecting in ${waitSeconds}s ($retryAttempt/5)"
-                    logEvent("Reconnect attempt $retryAttempt scheduled")
+                    emitPlayback("Reconnect attempt $retryAttempt scheduled")
                     delay(waitSeconds * 1_000L)
                     if (activePlayer !== player) return@LaunchedEffect
                     playbackError = ""
@@ -1405,7 +1381,7 @@ class MainActivity : ComponentActivity() {
                 TvPreviewPlayer(secondary, secondary.url, { player ->
                     secondPlayer = player
                     player?.volume = if (secondAudio && !floating) 1f else 0f
-                }, failureLabel = "Second channel unavailable")
+                }, failureLabel = "Second channel unavailable", slot = PlaybackSlot.SECONDARY, viewId = playbackSessionId)
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {

@@ -37,7 +37,7 @@ data class PlaybackHealthSnapshot(
     val droppedFrames: Long
 ) {
     fun event(stage: String): String {
-        require(stage == "start" || stage == "stall" || stage == "error")
+        require(stage in setOf("start", "ready", "stall", "error"))
         return "Playback diagnostic: stage=$stage buffer=${bufferedSeconds.coerceIn(0, 3600)}s " +
             "byte_age=${byteAgeSeconds?.coerceIn(0, 3600)?.let { "${it}s" } ?: "unknown"} " +
             "incoming=${incomingKbps.coerceIn(0, 999999)}kbps " +

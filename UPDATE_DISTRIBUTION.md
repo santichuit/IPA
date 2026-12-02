@@ -1,6 +1,6 @@
 # APK updates through GitHub Releases
 
-**Current release:** [Personal IPTV v0.13.8](https://github.com/santichuit/IPA/releases/tag/v25). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
+**Current release:** [Personal IPTV v0.13.9](https://github.com/santichuit/IPA/releases/tag/v26). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
 
 The app checks `https://github.com/santichuit/IPA/releases/latest/download/latest.json` when opened and at most once every six hours. The Home screen shows a new version when one is available. Settings can check immediately, download, verify, and open Android's installer.
 
@@ -31,6 +31,8 @@ Version 0.13.6 adds TV and Phone viewing modes, stops hidden playback, and adds 
 Version 0.13.7 keeps touch controls on phones and remote controls on TVs regardless of the playback mode selected under **When you leave the app**.
 
 Version 0.13.8 fixes a player startup crash when Adaptive buffering is enabled.
+
+Version 0.13.9 adds channel names and separate playback diagnostics for both players in split view, including interruption duration and buffer, transfer, and frame statistics.
 
 ## Publish
 

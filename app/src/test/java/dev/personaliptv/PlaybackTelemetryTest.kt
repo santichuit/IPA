@@ -1,6 +1,9 @@
 package dev.personaliptv
 
+import dev.personaliptv.data.Channel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,5 +22,29 @@ class PlaybackTelemetryTest {
         assertFalse(PlaybackTelemetry.isSafe("Playback buffering token=secret"))
         assertFalse(PlaybackTelemetry.isSafe("Channel ESPN"))
         assertFalse(PlaybackTelemetry.isSafe("Playback diagnostic: stage=stall buffer=0s provider=https://secret.example"))
+    }
+
+    @Test fun playbackContextKeepsChannelLabelsAndDropsCredentialText() {
+        val channel = Channel("a".repeat(64), "  AR · Canal 13 HD  ", "Argentina", "untrusted tvg-id",
+            "https://example.test/logo", "https://example.test/live?password=secret")
+        val context = PlaybackLogContext.create(channel, PlaybackSlot.SECONDARY, PlaybackDelivery.PROGRESSIVE)
+        assertEquals("AR · Canal 13 HD", context.channelName)
+        assertEquals("Argentina", context.channelGroup)
+        assertEquals(channel.id, context.channelId)
+        val unsafe = PlaybackLogContext.create(
+            channel.copy(id = "token=secret", name = channel.url, group = "Authorization: Bearer secret"),
+            PlaybackSlot.PRIMARY, PlaybackDelivery.HLS)
+        assertNull(unsafe.channelName)
+        assertNull(unsafe.channelGroup)
+        assertNull(unsafe.channelId)
+    }
+
+    @Test fun allowsNumericContinuityAndStreamHealth() {
+        assertTrue(PlaybackTelemetry.isSafe("Playback interruption: duration_ms=17908 outcome=resumed"))
+        assertTrue(PlaybackTelemetry.isSafe("Playback window: received_bytes=12000 min_buffer=0s " +
+            "max_buffer=12s max_loading_gap=8s dropped_frames=0"))
+        assertTrue(PlaybackTelemetry.isSafe("Playback video: width=1920 height=1080 fps_x100=5000"))
+        assertTrue(PlaybackTelemetry.isSafe("Playback HTTP response: status=503"))
+        assertFalse(PlaybackTelemetry.isSafe("Playback HTTP response: status=503 https://example.test"))
     }
 }

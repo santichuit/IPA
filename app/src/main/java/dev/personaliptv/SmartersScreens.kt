@@ -66,6 +66,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import java.text.DateFormat
 import java.util.Date
+import java.util.UUID
 import kotlinx.coroutines.delay
 
 private val ink = Color(0xFF060B1C)
@@ -300,30 +301,50 @@ internal fun TvPreviewPlayer(
     channel: Channel,
     uri: String,
     onPlayer: (ExoPlayer?) -> Unit,
-    failureLabel: String = "Preview unavailable"
+    failureLabel: String = "Preview unavailable",
+    slot: PlaybackSlot = PlaybackSlot.PREVIEW,
+    viewId: String? = null
 ) {
     val context = LocalContext.current
     val headers = if (uri == channel.url) channel.headers else emptyMap()
     val preset = LocalBufferPreset.current
-    val player = remember(uri, headers, preset) {
+    val sourceUri = remember(uri) { Uri.parse(uri) }
+    val hls = sourceUri.path?.endsWith(".m3u8", true) == true
+    val loadControl = remember(channel.id, uri, headers, preset) {
+        streamLoadControl(preset, usesAdaptiveLiveBuffer(preset, uri))
+    }
+    val health = remember(loadControl) {
+        val source = if (sourceUri.host in setOf("127.0.0.1", "localhost")) PlaybackSource.RELAY else PlaybackSource.DIRECT
+        PlaybackHealthTracker(context, source)
+    }
+    val player = remember(loadControl, health) {
         val data = DefaultDataSource.Factory(context,
-            DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers))
-        val builder = ExoPlayer.Builder(context)
-        if (preset == BufferPreset.ADAPTIVE) {
-            builder.setLoadControl(streamLoadControl(preset, usesAdaptiveLiveBuffer(preset, uri)))
-        }
-        builder.setMediaSourceFactory(
+            DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers).setTransferListener(health.transferListener))
+        ExoPlayer.Builder(context).setLoadControl(loadControl).setMediaSourceFactory(
             DefaultMediaSourceFactory(context).setDataSourceFactory(data)).build()
+    }
+    val monitor = remember(player) {
+        val sessionId = UUID.randomUUID().toString()
+        val delivery = if (hls) PlaybackDelivery.HLS else PlaybackDelivery.PROGRESSIVE
+        val logContext = PlaybackLogContext.create(channel, slot, delivery, viewId)
+        PlaybackSessionMonitor(player, health, loadControl as? AdaptiveLiveBuffer) { event ->
+            runCatching { PlaybackTelemetry.send(event, sessionId, preset, logContext) }
+        }
     }
     var failed by remember(player) { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) { failed = true }
+            override fun onEvents(player: Player, events: Player.Events) { monitor.onEvents() }
+            override fun onPlayerError(error: PlaybackException) {
+                failed = true
+                monitor.onError(error)
+            }
         }
         player.addListener(listener)
+        player.addAnalyticsListener(health.analyticsListener)
         onPlayer(player)
         val mime = when {
-            Uri.parse(uri).path?.endsWith(".m3u8", true) == true -> MimeTypes.APPLICATION_M3U8
+            hls -> MimeTypes.APPLICATION_M3U8
             uri.contains("127.0.0.1") -> MimeTypes.VIDEO_MP2T
             else -> null
         }
@@ -331,9 +352,17 @@ internal fun TvPreviewPlayer(
         player.prepare()
         player.playWhenReady = true
         onDispose {
+            monitor.close()
             onPlayer(null)
             player.removeListener(listener)
+            player.removeAnalyticsListener(health.analyticsListener)
             player.release()
+        }
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            monitor.poll()
+            delay(1_000)
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
