@@ -94,7 +94,7 @@ private fun GameRow(game: SportsGame, selected: Boolean, onClick: () -> Unit) {
                 "${match.homeScore} : ${match.awayScore}" else "vs"
             Text("${match.home}  $score  ${match.away}",
                 color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val channelSummary = if (game.playableCount == 0 && match.broadcastSource == "ESPN")
+            val channelSummary = if (!match.broadcastsAvailable)
                 "Open for channel listings"
             else "${game.playableCount} in your list · ${match.broadcasts.size} web broadcasts"
             Text(channelSummary,
@@ -154,7 +154,7 @@ fun SportsScreen(
     isTv: Boolean, games: List<SportsGame>, channels: List<Channel>, selectedId: String?,
     observed: Map<String, VideoResolution>,
     competitionId: String?, watchableOnly: Boolean,
-    preview: Channel?, previewUri: String?, loading: Boolean, listingLoadingId: String?,
+    preview: Channel?, previewUri: String?, loading: Boolean, checkingWatchable: Boolean, listingLoadingId: String?,
     error: String, warning: String, fetchedAt: Long,
     onSelect: (String) -> Unit, onCompetition: (String?) -> Unit,
     onWatchableOnly: (Boolean) -> Unit, onChannel: (Channel) -> Unit,
@@ -268,15 +268,17 @@ fun SportsScreen(
             }
         }
         if (loading) Text("Updating matches…", color = sportsMuted, modifier = Modifier.padding(top = 7.dp))
+        if (checkingWatchable) Text("Checking today’s TV listings against your playlist…",
+            color = sportsMuted, modifier = Modifier.padding(top = 7.dp))
         if (error.isNotBlank()) Text(error, color = Color(0xFFFFD875), modifier = Modifier.padding(top = 7.dp))
         if (warning.isNotBlank()) Text(warning, color = Color(0xFFFFD875), fontSize = 12.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
         if (fetchedAt > 0) Text("Updated ${((System.currentTimeMillis() - fetchedAt).coerceAtLeast(0) / 60_000)} min ago",
             color = sportsMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
-        if (fetchedAt > 0) Text("Fixtures: ESPN · International TV: LiveSoccerTV where available", color = sportsMuted,
+        if (fetchedAt > 0) Text("Fixtures and TV listings: LiveSoccerTV", color = sportsMuted,
             fontSize = 11.sp)
         Spacer(Modifier.height(10.dp))
-        if (visible.isEmpty() && !loading) {
+        if (visible.isEmpty() && !loading && !checkingWatchable) {
             Text(when {
                 error.isNotBlank() -> "Matches are unavailable. Check the connection and refresh."
                 watchableOnly && games.isNotEmpty() -> "No known playlist matches in this view. Select Today to see all fixtures."
@@ -308,12 +310,10 @@ fun SportsScreen(
                             if (selected.match.phase == MatchPhase.UPCOMING)
                                 Text("The match has not started yet.", color = sportsMuted, fontSize = 12.sp)
                         }
-                        if (selected != null && !selected.match.broadcastsAvailable)
-                            Text("Broadcast lookup unavailable. Refresh to retry.", color = Color(0xFFFFD875))
-                        else if (selected != null && confirmed.isEmpty() && selected.match.id != listingLoadingId)
-                            Text(if (selected.match.broadcastSource == "ESPN")
-                                "No playlist match from ESPN. International listings may be unavailable."
-                            else "Broadcasters are listed below. No confirmed playlist channel matched.",
+                        if (selected != null && selected.match.id != listingLoadingId && confirmed.isEmpty())
+                            Text(if (!selected.match.broadcastsAvailable) "TV listings are unavailable. Refresh to retry."
+                                else if (selected.match.broadcasts.isEmpty()) "No broadcasters published for this match."
+                                else "Broadcasters are listed below. No confirmed playlist channel matched.",
                                 color = sportsMuted)
                     }
                     if (selected != null) {
@@ -327,7 +327,7 @@ fun SportsScreen(
                         items(possible, key = { "possible:${it.channel.id}" }) { matched ->
                             ChannelRow(matched, observed[matched.channel.id], onChannel, { onUnmap(matched.broadcast, matched.channel) })
                         }
-                        item {
+                        if (selected.match.broadcasts.isNotEmpty()) item {
                             SportsTile(modifier = Modifier.fillMaxWidth().height(42.dp),
                                 onClick = { broadcasterPreference = !showBroadcasters }) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -336,8 +336,8 @@ fun SportsScreen(
                                 }
                             }
                         }
-                        if (showBroadcasters) {
-                            if (selected.match.broadcastSource == "LiveSoccerTV") item {
+                        if (showBroadcasters && selected.match.broadcasts.isNotEmpty()) {
+                            item {
                                 SportsTile(modifier = Modifier.fillMaxWidth().height(38.dp),
                                     onClick = { allCountries = !allCountries }) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -384,11 +384,10 @@ fun SportsScreen(
                                 Text("Finding international channels…", color = sportsMuted, fontSize = 12.sp)
                         }
                         item(key = "${game.match.id}:status") {
-                            if (!game.match.broadcastsAvailable) Text("Broadcast lookup unavailable", color = Color(0xFFFFD875))
-                            else if (confirmed.isEmpty() && game.match.id != listingLoadingId)
-                                Text(if (game.match.broadcastSource == "ESPN")
-                                    "No playlist match from ESPN. International listings may be unavailable."
-                                else "Broadcasters are listed below. No confirmed playlist channel matched.",
+                            if (confirmed.isEmpty() && game.match.id != listingLoadingId)
+                                Text(if (!game.match.broadcastsAvailable) "TV listings are unavailable. Refresh to retry."
+                                    else if (game.match.broadcasts.isEmpty()) "No broadcasters published for this match."
+                                    else "Broadcasters are listed below. No confirmed playlist channel matched.",
                                     color = sportsMuted)
                         }
                         items(confirmed, key = { "${game.match.id}:confirmed:${it.channel.id}" }) { matched ->
@@ -401,7 +400,7 @@ fun SportsScreen(
                         items(possible, key = { "${game.match.id}:possible:${it.channel.id}" }) { matched ->
                             ChannelRow(matched, observed[matched.channel.id], onChannel, { onUnmap(matched.broadcast, matched.channel) })
                         }
-                        item(key = "${game.match.id}:broadcasters-toggle") {
+                        if (game.match.broadcasts.isNotEmpty()) item(key = "${game.match.id}:broadcasters-toggle") {
                             SportsTile(modifier = Modifier.fillMaxWidth().height(42.dp),
                                 onClick = { broadcasterPreference = !showBroadcasters }) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -410,8 +409,8 @@ fun SportsScreen(
                                 }
                             }
                         }
-                        if (showBroadcasters) {
-                            if (game.match.broadcastSource == "LiveSoccerTV") item(key = "${game.match.id}:countries") {
+                        if (showBroadcasters && game.match.broadcasts.isNotEmpty()) {
+                            item(key = "${game.match.id}:countries") {
                                 SportsTile(modifier = Modifier.fillMaxWidth().height(38.dp),
                                     onClick = { allCountries = !allCountries }) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

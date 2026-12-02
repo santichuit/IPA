@@ -221,6 +221,7 @@ class MainActivity : ComponentActivity() {
     private var sportsCompetitionId by mutableStateOf<String?>(null)
     private var sportsWatchableOnly by mutableStateOf(false)
     private var sportsLoading by mutableStateOf(false)
+    private var sportsWatchableLoading by mutableStateOf(false)
     private var sportsError by mutableStateOf("")
     private var sportsWarning by mutableStateOf("")
     private var sportsFetchedAt by mutableStateOf(0L)
@@ -658,7 +659,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun LiveMatch.withSavedBroadcasts(cache: Map<String, List<MatchBroadcast>>): LiveMatch =
-        cache[id]?.let { copy(broadcasts = it, broadcastSource = "LiveSoccerTV") } ?: this
+        cache[id]?.let { copy(broadcasts = it, broadcastsAvailable = true) } ?: this
 
     private fun refreshSports(forceListing: Boolean = false) {
         if (forceListing) sportsSelectedId?.let(sportsListingAttempts::remove)
@@ -714,20 +715,50 @@ class MainActivity : ComponentActivity() {
         sportsListingLoadingId = matchId
         sportsWarning = ""
         Thread {
-            val result = runCatching { sportsClient.enrich(match.copy(broadcastSource = "ESPN")) }
+            val result = runCatching { sportsClient.enrich(match) }
             runOnUiThread {
                 sportsListingInFlight.remove(matchId)
                 if (sportsListingLoadingId == matchId) sportsListingLoadingId = null
                 if (isDestroyed || sportsMatches.none { it.id == matchId }) return@runOnUiThread
                 result.onSuccess { (enriched, warning) ->
                     if (sportsSelectedId == matchId) sportsWarning = warning
-                    if (enriched.broadcastSource == "ESPN") return@onSuccess
+                    if (!enriched.broadcastsAvailable) return@onSuccess
                     sportsListings = sportsListings + (matchId to enriched.broadcasts)
                     sportsMatches = sportsMatches.map { if (it.id == matchId) it.withSavedBroadcasts(sportsListings) else it }
                     rematchCurrentSports()
                 }.onFailure {
                     if (sportsSelectedId == matchId) sportsWarning = "Could not refresh the international listings for this match"
                 }
+            }
+        }.start()
+    }
+
+    private fun loadWatchableSports() {
+        if (sportsWatchableLoading) return
+        val now = System.currentTimeMillis()
+        val competition = sportsCompetitionId
+        val pending = sportsMatches.asSequence()
+            .filter { competition == null || it.competition.id == competition }
+            .filter { it.id !in sportsListings && it.id !in sportsListingInFlight }
+            .filter { match -> sportsListingAttempts[match.id]?.let { now - it >= 5 * 60_000L } ?: true }
+            .sortedBy { it.phase.ordinal }
+            .take(32).toList()
+        if (pending.isEmpty()) return
+        val ids = pending.map { it.id }
+        ids.forEach { sportsListingAttempts[it] = now }
+        sportsListingInFlight.addAll(ids)
+        sportsWatchableLoading = true
+        Thread {
+            val listings = runCatching { sportsClient.loadListings(pending) }.getOrDefault(emptyMap())
+            runOnUiThread {
+                sportsListingInFlight.removeAll(ids.toSet())
+                if (sportsListingLoadingId in ids) sportsListingLoadingId = null
+                sportsWatchableLoading = false
+                if (isDestroyed) return@runOnUiThread
+                val activeIds = sportsMatches.mapTo(mutableSetOf()) { it.id }
+                sportsListings = sportsListings + listings.filterKeys { it in activeIds }
+                sportsMatches = sportsMatches.map { it.withSavedBroadcasts(sportsListings) }
+                rematchCurrentSports()
             }
         }.start()
     }
@@ -857,6 +888,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(viewingMode, choosingSecondChannel) { refreshPictureInPicture() }
+        LaunchedEffect(screen, sportsWatchableOnly, sportsCompetitionId, sportsFetchedAt, sportsWatchableLoading) {
+            if (screen == "Sports" && sportsWatchableOnly && !sportsWatchableLoading) loadWatchableSports()
+        }
         BackHandler(!floating && (fullScreen || selectedChannel != null || selectedRecording != null || confirmDelete != null || screen != "Home")) {
             when {
                 secondChannel != null -> closeSecondChannel()
@@ -920,7 +954,8 @@ class MainActivity : ComponentActivity() {
                             selected.id -> RecordingRuntime.relayUrl
                             else -> null
                         }
-                    }, sportsLoading, sportsListingLoadingId, sportsError, sportsWarning, sportsFetchedAt,
+                    }, sportsLoading, sportsWatchableOnly && sportsWatchableLoading, sportsListingLoadingId,
+                    sportsError, sportsWarning, sportsFetchedAt,
                     onSelect = { sportsSelectedId = it; previewChannel = null; loadSportsListings(it) },
                     onCompetition = { sportsCompetitionId = it; previewChannel = null },
                     onWatchableOnly = { sportsWatchableOnly = it; previewChannel = null },
@@ -1129,7 +1164,7 @@ class MainActivity : ComponentActivity() {
             if (showLogs) logs.asReversed().forEach { entry -> Text(entry, color = Color.LightGray, fontSize = 13.sp) }
             }
             SettingsCard("Sports data") {
-                Text("Sports uses ESPN fixtures and LiveSoccerTV's International TV listings when a match page is found. Listings may be incomplete or change; check uncertain channel matches before playing.",
+                Text("Sports uses LiveSoccerTV for fixtures, scores, and international TV listings. Listings can change; check uncertain channel matches before playing.",
                     color = Color.LightGray)
                 Button(onClick = { refreshSports(forceListing = true) }) { Text("Refresh matches") }
                 Text("Covers ten major first divisions, Argentina, Israel, and UEFA club competitions. Broadcast names are matched to your playlist; a listing does not guarantee the stream is playing that game.",

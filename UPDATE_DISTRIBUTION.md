@@ -44,7 +44,7 @@ Version 0.13.13 adds an XMLTV guide with a timeline on TV and Now/Next on phones
 
 Version 0.13.14 keeps XMLTV discovery on the saved playlist provider, prioritizes its Xtream XMLTV endpoint, and reports guide request errors and matching coverage.
 
-Version 0.13.15 matches football listings across common club prefixes, looks up the fixture’s dated schedule, and shows local broadcaster listings when no playlist channel is matched.
+Version 0.13.15 uses LiveSoccerTV for the football schedule, score, live minute, and country-by-country broadcaster listings. Each fixture opens its own TV listing, including local broadcasters and matches found in the playlist.
 
 ## Publish
 

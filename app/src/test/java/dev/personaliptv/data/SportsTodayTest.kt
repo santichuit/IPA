@@ -10,11 +10,10 @@ import java.time.ZoneId
 class SportsTodayTest {
     @Test fun usesLocalMidnightAndKeepsLiveMatchesThatStartedYesterday() {
         val today = SportsToday(Instant.parse("2026-12-02T00:15:00Z"), ZoneId.of("Europe/Paris"))
-        assertEquals(listOf("20261201", "20261202"), today.espnDates)
-        val yesterday = SportsToday.kickoff("2026-12-01T22:45Z")
-        val thisMorning = SportsToday.kickoff("2026-12-01T23:15Z")
-        val tomorrow = SportsToday.kickoff("2026-12-02T23:00Z")
-        assertEquals(Instant.parse("2026-12-01T23:15:00Z").toEpochMilli(), thisMorning)
+        assertEquals(listOf("2026-12-01", "2026-12-02"), today.scheduleDates)
+        val yesterday = Instant.parse("2026-12-01T22:45:00Z").toEpochMilli()
+        val thisMorning = Instant.parse("2026-12-01T23:15:00Z").toEpochMilli()
+        val tomorrow = Instant.parse("2026-12-02T23:00:00Z").toEpochMilli()
         assertTrue(today.includes(thisMorning, MatchPhase.UPCOMING))
         assertTrue(today.includes(yesterday, MatchPhase.LIVE))
         assertFalse(today.includes(yesterday, MatchPhase.COMPLETED))

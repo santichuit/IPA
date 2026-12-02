@@ -1,44 +1,51 @@
 package dev.personaliptv.data
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.*
 import org.junit.Test
 
 class InternationalTvClientTest {
     private val client = InternationalTvClient()
 
-    @Test fun pairsGermanCupFixturesWhenSourcesDisagreeOnClubPrefixes() {
-        val cup = SportsCatalog.find("DFB Pokal")!!
-        val start = 1796230800000L
-        val kaiserslautern = LiveMatch("1", cup, cup.name, "Kaiserslautern", "SC Freiburg",
-            null, null, "Live", null, emptyList(), kickoff = start)
-        val bochum = kaiserslautern.copy(id = "2", home = "VfL Bochum", away = "FC Augsburg")
-        val listings = listOf(
-            InternationalTvClient.ScheduledMatch("/wrong-time", "Freiburg", "1. FC Kaiserslautern", start + 3_600_000),
-            InternationalTvClient.ScheduledMatch("/correct-match", "Freiburg", "1. FC Kaiserslautern", start),
-            InternationalTvClient.ScheduledMatch("/bochum", "Bochum", "Augsburg", start),
-            InternationalTvClient.ScheduledMatch("/junior", "Bochum U21", "Augsburg U21", start)
-        )
-        assertEquals("/correct-match", client.findPage(kaiserslautern, listings))
-        assertEquals("/bochum", client.findPage(bochum, listings))
-        assertNull(client.findPage(bochum, listings.filter { it.path == "/junior" }))
+    @Test fun readsLiveFixtureAndCollapsedLeagueWithoutJoiningAnotherProvider() {
+        val html = """
+            <a href="/competitions/germany/german-cup/" class="r_complink">DFB Pokal</a>
+            <tr id="5828828" class="livematch" data-timer="45+2" data-cid="126">
+              <span id='ko5828828' dv='1796230800000'>12:00</span>
+              <span id="t5828828">45+2<blink>'</blink></span>
+              <a href="/match/freiburg-vs-kaiserslautern/25jy1#5828828" title="Kaiserslautern vs Freiburg" id="g5828828">
+                Kaiserslautern <score>1 - 0</score> Freiburg
+              </a>
+            </tr>
+            <div class="competition_row clickable" onclick="showMatches('143','2026-12-02','Live')">
+              <span class="comp_chevron">&#9662;</span>
+              <div class='r_livecomp'><a href="/competitions/israel/premier-league/" class="r_complink">Ligat Ha'Al</a></div>
+            </div>
+            <a href="/competitions/israel/second-division/" class="r_complink">Second division</a>
+        """.trimIndent()
+        val day = client.parseDay(html, "2026-12-02")
+        val match = day.fixtures.single()
+        assertEquals("5828828", match.id)
+        assertEquals("/match/freiburg-vs-kaiserslautern/25jy1", match.listingPath)
+        assertEquals(MatchPhase.LIVE, match.phase)
+        assertEquals("45+2'", match.minute)
+        assertEquals("1", match.homeScore)
+        assertEquals("0", match.awayScore)
+        assertEquals("isr", day.collapsed.single().competition.id)
+        assertEquals("143", day.collapsed.single().id)
+        assertFalse(match.broadcastsAvailable)
     }
 
-    @Test fun pairsFixtureWithScheduleByBothTeamsAndKickoff() {
-        val schedule = client.parseSchedule("""
-            <tr id="5831395" class="matchrow" data-timer="51">
-              <span id='ko5831395' class='ts started' dv='1796234400000'>13:00</span>
-              <a href="/match/real-madrid-vs-real-sociedad/2dlei#5831395"
-                 title="Real Sociedad vs Real Madrid" id="g5831395">Real Sociedad 1 - 0 Real Madrid</a>
+    @Test fun parsesFinalAndUpcomingRows() {
+        val cup = SportsCatalog.find("DFB Pokal")!!
+        fun row(id: Int, timer: String, kickoff: Long) = """
+            <tr id="$id" class="matchrow" data-timer="$timer">
+              <span id="ko$id" dv="$kickoff"></span><span id="t$id">$timer</span>
+              <a id="g$id" title="Bochum vs Augsburg" href="/match/bochum-vs-augsburg/25yhs#123">Bochum vs Augsburg</a>
             </tr>
-        """.trimIndent())
-        assertEquals(1, schedule.size)
-        val competition = SportsCatalog.competitions.first { it.id == "esp" }
-        val match = LiveMatch("1", competition, competition.name, "Real Sociedad", "Real Madrid",
-            null, null, "Live", "51", emptyList(), kickoff = 1796234400000)
-        assertEquals("/match/real-madrid-vs-real-sociedad/2dlei", client.findPage(match, schedule))
-        assertNull(client.findPage(match.copy(away = "Atlético Madrid"), schedule))
-        assertNull(client.findPage(match.copy(kickoff = 1796250000000), schedule))
+        """
+        val rows = client.parseFixtures(row(1, "FT", 1796240700000L) + row(2, "", 1796240700000L), cup)
+        assertEquals(listOf(MatchPhase.COMPLETED, MatchPhase.UPCOMING), rows.map { it.phase })
+        assertTrue(rows.all { it.minute == null && it.kickoff == 1796240700000L })
     }
 
     @Test fun readsCountrySpecificStationsFromInternationalTable() {
@@ -59,31 +66,4 @@ class InternationalTvClientTest {
         assertEquals(listOf("TV", "STREAMING", "TV"), stations.map { it.kind })
     }
 
-    @Test fun pairsEspnCologneWithKolnCupFixture() {
-        val schedule = client.parseSchedule("""
-            <tr id="5828827" class=" livematch" data-timer="85">
-              <span id='ko5828827' class='ts started' dv='1796144400000'>12:00</span>
-              <a href="/match/koln-vs-holstein-kiel/64mgn#5828827"
-                 title="Holstein Kiel vs Köln" id="g5828827">Holstein Kiel 2 - 1 Köln</a>
-            </tr>
-        """.trimIndent())
-        val cup = SportsCatalog.find("German Cup")!!
-        val espnMatch = LiveMatch("401932919", cup, cup.name, "Holstein Kiel", "FC Cologne",
-            "2", "1", "85'", "85", emptyList(), kickoff = 1796144400000)
-        assertEquals("/match/koln-vs-holstein-kiel/64mgn", client.findPage(espnMatch, schedule))
-    }
-
-    @Test fun pairsInternazionaleAndGenoaCupFixture() {
-        val schedule = client.parseSchedule("""
-            <tr id="5815458" class=" livematch" data-timer="56">
-              <span id='ko5815458' class='ts started' dv='1796155200000'>15:00</span>
-              <a href="/match/genoa-vs-internazionale/1x51k#5815458"
-                 title="Internazionale vs Genoa" id="g5815458">Internazionale 1 - 0 Genoa</a>
-            </tr>
-        """.trimIndent())
-        val cup = SportsCatalog.find("Italian Cup")!!
-        val fixture = LiveMatch("401912257", cup, cup.name, "Internazionale", "Genoa",
-            "1", "0", "56'", "56", emptyList(), kickoff = 1796155200000)
-        assertEquals("/match/genoa-vs-internazionale/1x51k", client.findPage(fixture, schedule))
-    }
 }

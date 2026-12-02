@@ -3,29 +3,29 @@ package dev.personaliptv.data
 import java.text.Normalizer
 import java.util.Locale
 
-data class SportsCompetition(val id: String, val name: String, val aliases: List<String>, val espnSlug: String)
+data class SportsCompetition(val id: String, val name: String, val aliases: List<String>, val listingPath: String)
 
 /** An editorial coverage set. Source IDs are resolved through names, not hard-coded. */
 object SportsCatalog {
     val competitions = listOf(
-        SportsCompetition("eng", "Premier League", listOf("English Premier League", "England Premier League"), "eng.1"),
-        SportsCompetition("esp", "La Liga", listOf("Spanish La Liga", "Spain La Liga", "Primera Division Spain"), "esp.1"),
-        SportsCompetition("ita", "Serie A", listOf("Italian Serie A", "Italy Serie A"), "ita.1"),
-        SportsCompetition("coppa", "Coppa Italia", listOf("Italian Cup", "Coppa Italia Frecciarossa"), "ita.coppa_italia"),
-        SportsCompetition("ger", "Bundesliga", listOf("German Bundesliga", "Germany Bundesliga"), "ger.1"),
-        SportsCompetition("dfb", "DFB Pokal", listOf("German Cup", "DFB-Pokal"), "ger.dfb_pokal"),
-        SportsCompetition("fra", "Ligue 1", listOf("French Ligue 1", "France Ligue 1"), "fra.1"),
-        SportsCompetition("por", "Primeira Liga", listOf("Portuguese Primeira Liga", "Portugal Primeira Liga", "Liga Portugal"), "por.1"),
-        SportsCompetition("ned", "Eredivisie", listOf("Dutch Eredivisie", "Netherlands Eredivisie"), "ned.1"),
-        SportsCompetition("bel", "Pro League", listOf("Belgian Pro League", "Belgium Pro League", "Jupiler Pro League"), "bel.1"),
-        SportsCompetition("bra", "Brasileirão Série A", listOf("Brazilian Serie A", "Brazil Serie A", "Campeonato Brasileiro Serie A", "Brasileirao Serie A"), "bra.1"),
-        SportsCompetition("mls", "Major League Soccer", listOf("American Major League Soccer", "USA Major League Soccer", "MLS"), "usa.1"),
-        SportsCompetition("arg", "Liga Profesional Argentina", listOf("Argentinian Primera Division", "Argentine Primera Division", "Argentina Primera Division", "Argentina Liga Profesional", "Argentine Primera"), "arg.1"),
-        SportsCompetition("isr", "Israeli Premier League", listOf("Israel Premier League", "Ligat HaAl", "Ligat Ha'al", "Israeli Ligat HaAl"), "isr.1"),
-        SportsCompetition("ucl", "Champions League", listOf("UEFA Champions League"), "uefa.champions"),
-        SportsCompetition("uel", "Europa League", listOf("UEFA Europa League"), "uefa.europa"),
-        SportsCompetition("uecl", "Conference League", listOf("UEFA Europa Conference League", "UEFA Conference League"), "uefa.europa.conf"),
-        SportsCompetition("usc", "UEFA Super Cup", listOf("European Super Cup"), "uefa.super_cup")
+        SportsCompetition("eng", "Premier League", listOf("English Premier League", "England Premier League"), "/competitions/england/premier-league/"),
+        SportsCompetition("esp", "La Liga", listOf("Spanish La Liga", "Spain La Liga", "Primera Division Spain"), "/competitions/spain/primera-division/"),
+        SportsCompetition("ita", "Serie A", listOf("Italian Serie A", "Italy Serie A"), "/competitions/italy/serie-a/"),
+        SportsCompetition("coppa", "Coppa Italia", listOf("Italian Cup", "Coppa Italia Frecciarossa"), "/competitions/italy/coppa-italia/"),
+        SportsCompetition("ger", "Bundesliga", listOf("German Bundesliga", "Germany Bundesliga"), "/competitions/germany/bundesliga/"),
+        SportsCompetition("dfb", "DFB Pokal", listOf("German Cup", "DFB-Pokal"), "/competitions/germany/german-cup/"),
+        SportsCompetition("fra", "Ligue 1", listOf("French Ligue 1", "France Ligue 1"), "/competitions/france/ligue-1/"),
+        SportsCompetition("por", "Primeira Liga", listOf("Portuguese Primeira Liga", "Portugal Primeira Liga", "Liga Portugal"), "/competitions/portugal/liga-sagres/"),
+        SportsCompetition("ned", "Eredivisie", listOf("Dutch Eredivisie", "Netherlands Eredivisie"), "/competitions/netherlands/eredivisie/"),
+        SportsCompetition("bel", "Pro League", listOf("Belgian Pro League", "Belgium Pro League", "Jupiler Pro League"), "/competitions/belgium/pro-league/"),
+        SportsCompetition("bra", "Brasileirão Série A", listOf("Brazilian Serie A", "Brazil Serie A", "Campeonato Brasileiro Serie A", "Brasileirao Serie A"), "/competitions/brazil/serie-a-brasileirao/"),
+        SportsCompetition("mls", "Major League Soccer", listOf("American Major League Soccer", "USA Major League Soccer", "MLS"), "/competitions/united-states/major-league-soccer/"),
+        SportsCompetition("arg", "Liga Profesional Argentina", listOf("Argentinian Primera Division", "Argentine Primera Division", "Argentina Primera Division", "Argentina Liga Profesional", "Argentine Primera"), "/competitions/argentina/primera-division/"),
+        SportsCompetition("isr", "Israeli Premier League", listOf("Israel Premier League", "Ligat HaAl", "Ligat Ha'al", "Israeli Ligat HaAl"), "/competitions/israel/premier-league/"),
+        SportsCompetition("ucl", "Champions League", listOf("UEFA Champions League"), "/competitions/international/uefa-champions-league/"),
+        SportsCompetition("uel", "Europa League", listOf("UEFA Europa League"), "/competitions/international/uefa-europa-league/"),
+        SportsCompetition("uecl", "Conference League", listOf("UEFA Europa Conference League", "UEFA Conference League"), "/competitions/international/uefa-europa-conference-league/"),
+        SportsCompetition("usc", "UEFA Super Cup", listOf("European Super Cup"), "/competitions/international/uefa-super-cup/")
     )
 
     fun find(sourceName: String): SportsCompetition? {
@@ -49,8 +49,9 @@ data class LiveMatch(
     val broadcasts: List<MatchBroadcast>,
     val broadcastsAvailable: Boolean = false,
     val kickoff: Long? = null,
-    val broadcastSource: String = "ESPN",
-    val phase: MatchPhase = MatchPhase.LIVE
+    val broadcastSource: String = "LiveSoccerTV",
+    val phase: MatchPhase = MatchPhase.LIVE,
+    val listingPath: String? = null
 )
 
 enum class MatchPhase { LIVE, UPCOMING, COMPLETED, OTHER }

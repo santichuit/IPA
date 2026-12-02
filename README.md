@@ -58,7 +58,7 @@ The app stores playlist sources, including any provider tokens, in app private s
 
 ## Current limits
 
-- Sports uses ESPN fixtures and on-device LiveSoccerTV International TV lookups where a match page can be paired. The fallback ESPN broadcast list is mainly US-focused. The page format may change, and channel matches have not yet been measured against the real playlist. A web listing identifies a broadcaster, not proof that a particular playlist stream is currently carrying the game. LiveSoccerTV permits copying its content for personal use with source acknowledgement; assess reuse terms before distributing this integration beyond personal use.
+- Sports reads fixtures, scores, live minutes, and country-by-country broadcast listings from LiveSoccerTV. Opening a match loads its published listings and compares them with the saved playlist. The Watchable filter checks listings for the selected competitions. Coverage and refresh depend on the site's availability and published schedule. A matched stream still needs playback to confirm what it carries.
 - Recording accepts direct MPEG-TS only. HLS segment capture, scheduled recording, local time shift, VOD grouping, and signed releases remain future work in the plan.
 - Buffering controls can absorb short interruptions or reconnect a stalled session; they cannot repair a persistently slow or unavailable provider stream. Stable mode requests a larger buffer but does not guarantee that a live source can fill it; it may increase live delay and memory use.
 - A recording is segmented about every 30 seconds at a TS program association table packet. Segment playback and USB write behavior require testing on the target Xiaomi firmware and drive.
