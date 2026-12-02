@@ -3,7 +3,8 @@ package dev.personaliptv
 enum class BufferPreset(val label: String, val minMs: Int, val maxMs: Int, val startMs: Int, val rebufferMs: Int) {
     FAST("Low latency", 5_000, 15_000, 1_000, 2_000),
     BALANCED("Balanced", 15_000, 45_000, 2_000, 5_000),
-    STABLE("Stable", 30_000, 90_000, 5_000, 10_000);
+    STABLE("Stable", 30_000, 90_000, 5_000, 10_000),
+    ADAPTIVE("Adaptive", 30_000, 60_000, 5_000, 5_000);
 
     companion object {
         fun from(value: String?) = entries.firstOrNull { it.name == value } ?: BALANCED

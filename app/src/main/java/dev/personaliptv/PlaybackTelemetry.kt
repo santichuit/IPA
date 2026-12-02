@@ -34,7 +34,9 @@ object PlaybackTelemetry {
         Regex("Buffer stalled; reconnect requested"),
         Regex("Reconnect attempt [1-5] scheduled"),
         Regex("Manual reconnect"),
-        Regex("Buffer preset: (FAST|BALANCED|STABLE)"),
+        Regex("Buffer preset: (FAST|BALANCED|STABLE|ADAPTIVE)"),
+        Regex("Adaptive cushion: target=[0-9]+s"),
+        Regex("Playback continuity: mode=(adaptive|fixed) played_ms=[0-9]+ interruption_ms=[0-9]+ interruptions=[0-9]+"),
         Regex("Update failed: (CONNECTING|DOWNLOADING|VERIFYING_SIZE|VERIFYING_CHECKSUM|VERIFYING_PACKAGE|SAVING)"),
         Regex("Telemetry test")
     )

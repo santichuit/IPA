@@ -1,6 +1,6 @@
 # APK updates through GitHub Releases
 
-**Current release:** [Personal IPTV v0.13.5](https://github.com/santichuit/IPA/releases/tag/v22). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
+**Current release:** [Personal IPTV v0.13.6](https://github.com/santichuit/IPA/releases/tag/v23). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
 
 The app checks `https://github.com/santichuit/IPA/releases/latest/download/latest.json` when opened and at most once every six hours. The Home screen shows a new version when one is available. Settings can check immediately, download, verify, and open Android's installer.
 
@@ -25,6 +25,8 @@ Version 0.11.2 records safe playback health measurements at buffering, stall, an
 Version 0.13.4 adds Sports match discovery with International TV broadcaster matching and includes DFB Pokal and Coppa Italia. Its real-playlist matching was checked against Internazionale–Genoa and Holstein Kiel–Köln; whether each selected stream shows the expected match must be confirmed on the device.
 
 Version 0.13.5 displays the live fixture list before international lookup, reveals channels after a match is selected, caps fixture refresh at 25 seconds, and makes player Previous and Next cycle through that match's listed channels.
+
+Version 0.13.6 adds TV and Phone viewing modes, stops hidden playback, and adds a two-channel split view with selectable audio. Phone mode floats the primary live channel on devices that support Android picture-in-picture. This release also includes Adaptive buffering for direct MPEG-TS and Sentry playback continuity measurements.
 
 ## Publish
 

@@ -296,16 +296,26 @@ private fun GuideSearch(query: String, onQuery: (String) -> Unit, modifier: Modi
 
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun TvPreviewPlayer(channel: Channel, uri: String, onPlayer: (ExoPlayer?) -> Unit) {
+internal fun TvPreviewPlayer(
+    channel: Channel,
+    uri: String,
+    onPlayer: (ExoPlayer?) -> Unit,
+    failureLabel: String = "Preview unavailable"
+) {
     val context = LocalContext.current
     val headers = if (uri == channel.url) channel.headers else emptyMap()
-    val player = remember(uri, headers) {
+    val preset = LocalBufferPreset.current
+    val player = remember(uri, headers, preset) {
         val data = DefaultDataSource.Factory(context,
             DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers))
-        ExoPlayer.Builder(context).setMediaSourceFactory(
+        val builder = ExoPlayer.Builder(context)
+        if (preset == BufferPreset.ADAPTIVE) {
+            builder.setLoadControl(streamLoadControl(preset, usesAdaptiveLiveBuffer(preset, uri)))
+        }
+        builder.setMediaSourceFactory(
             DefaultMediaSourceFactory(context).setDataSourceFactory(data)).build()
     }
-    var failed by remember(uri) { mutableStateOf(false) }
+    var failed by remember(player) { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) { failed = true }
@@ -333,8 +343,9 @@ internal fun TvPreviewPlayer(channel: Channel, uri: String, onPlayer: (ExoPlayer
             isFocusableInTouchMode = false
             this.player = player
         } },
-            update = { it.player = player }, modifier = Modifier.fillMaxSize())
-        if (failed) Text("Preview unavailable", color = muted)
+            update = { it.player = player }, onReset = null, onRelease = { it.player = null },
+            modifier = Modifier.fillMaxSize())
+        if (failed) Text(failureLabel, color = muted)
     }
 }
 
@@ -349,7 +360,8 @@ fun SmartersTvGuide(
     onRecord: (() -> Unit)? = null,
     recording: Boolean = false,
     onReconnect: (() -> Unit)? = null,
-    onDiagnostics: (() -> Unit)? = null
+    onDiagnostics: (() -> Unit)? = null,
+    onSecondChannel: (() -> Unit)? = null
 ) {
     val source = remember(channels, favorites) { channels.filter { !favorites || it.favorite } }
     val groups = remember(source) { source.groupingBy { it.group }.eachCount().toList().sortedBy { it.first.lowercase() } }
@@ -463,7 +475,13 @@ fun SmartersTvGuide(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Select a channel to switch · Select the current channel for full screen", color = muted, fontSize = 13.sp)
+                    if (onSecondChannel != null) {
+                        FocusSurface(Modifier.fillMaxWidth().height(46.dp), onClick = onSecondChannel) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("▥  2 CHANNELS", color = Color.White)
+                            }
+                        }
+                    }
                 } else if (preview != null) {
                     FocusSurface(Modifier.fillMaxWidth().height(52.dp), onClick = { onPlay(preview, true) }) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("⛶  FULL SCREEN", color = Color.White) }

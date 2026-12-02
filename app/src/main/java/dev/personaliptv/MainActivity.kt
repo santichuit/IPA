@@ -1,13 +1,16 @@
 package dev.personaliptv
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.provider.Settings
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -20,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -71,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
@@ -81,7 +86,6 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.compose.material3.Button as MobileButton
@@ -118,6 +122,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 
 private val LocalIsTv = staticCompositionLocalOf { true }
 
+private enum class ViewingMode(val label: String) { TV("TV"), PHONE("Phone") }
+
 @Composable
 private fun Button(
     onClick: () -> Unit,
@@ -130,9 +136,11 @@ private fun Button(
 }
 
 @Composable
-private fun Text(text: String, color: Color = Color.Unspecified, fontSize: TextUnit = TextUnit.Unspecified, maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip) {
-    if (LocalIsTv.current) TvText(text, color = color, fontSize = fontSize, maxLines = maxLines, overflow = overflow)
-    else MobileText(text, color = color, fontSize = fontSize, maxLines = maxLines, overflow = overflow)
+private fun Text(text: String, color: Color = Color.Unspecified, fontSize: TextUnit = TextUnit.Unspecified,
+                 maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip,
+                 modifier: Modifier = Modifier) {
+    if (LocalIsTv.current) TvText(text, modifier = modifier, color = color, fontSize = fontSize, maxLines = maxLines, overflow = overflow)
+    else MobileText(text, modifier = modifier, color = color, fontSize = fontSize, maxLines = maxLines, overflow = overflow)
 }
 
 @Composable
@@ -170,6 +178,11 @@ class MainActivity : ComponentActivity() {
     private var query by mutableStateOf("")
     private var group by mutableStateOf("All")
     private var fullScreen by mutableStateOf(false)
+    private var viewingMode by mutableStateOf(ViewingMode.PHONE)
+    private var floating by mutableStateOf(false)
+    private var secondChannel by mutableStateOf<Channel?>(null)
+    private var choosingSecondChannel by mutableStateOf(false)
+    private var secondAudio by mutableStateOf(false)
     private var showDiagnostics by mutableStateOf(false)
     private var showLogs by mutableStateOf(false)
     private var bufferPreset by mutableStateOf(BufferPreset.BALANCED)
@@ -201,6 +214,7 @@ class MainActivity : ComponentActivity() {
     private var confirmDelete by mutableStateOf<Recording?>(null)
     private var activePlayer: ExoPlayer? = null
     private var previewPlayer: ExoPlayer? = null
+    private var secondPlayer: ExoPlayer? = null
     private var pendingRecord: Channel? = null
     private var playbackSessionId = UUID.randomUUID().toString()
 
@@ -252,9 +266,11 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(emptyList())
         refreshLists()
         logEvent("App started")
-        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val defaultMode = if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) ViewingMode.TV else ViewingMode.PHONE
+        viewingMode = ViewingMode.entries.firstOrNull { it.name == prefs.getString("viewing_mode", null) } ?: defaultMode
         setContent {
-            CompositionLocalProvider(LocalIsTv provides isTv) {
+            val isTv = viewingMode == ViewingMode.TV
+            CompositionLocalProvider(LocalIsTv provides isTv, LocalBufferPreset provides bufferPreset) {
                 if (isTv) TvMaterialTheme { AppScreen() }
                 else MobileMaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65D6D1))) { AppScreen() }
             }
@@ -266,6 +282,85 @@ class MainActivity : ComponentActivity() {
         if (::db.isInitialized) refreshLists()
         if (::db.isInitialized && System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6 * 60 * 60 * 1000L)
             checkForUpdates(silent = true)
+    }
+
+    override fun onStop() {
+        // A visible picture-in-picture activity remains started even after it loses focus.
+        stopViewing()
+        super.onStop()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31 && canFloatLivePlayback()) {
+            runCatching { enterPictureInPictureMode(pictureInPictureParams()) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        floating = isInPictureInPictureMode
+        if (floating) {
+            choosingSecondChannel = false
+            secondPlayer?.stop()
+            selectSecondAudio(false)
+        }
+    }
+
+    private fun supportsFloatingPlayback() =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun canFloatLivePlayback() =
+        viewingMode == ViewingMode.PHONE && selectedChannel != null && activePlayer != null &&
+            !choosingSecondChannel && supportsFloatingPlayback()
+
+    private fun pictureInPictureParams() = PictureInPictureParams.Builder()
+        .setAspectRatio(Rational(16, 9)).apply {
+            if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(canFloatLivePlayback())
+        }.build()
+
+    private fun refreshPictureInPicture() {
+        if (Build.VERSION.SDK_INT >= 31 && supportsFloatingPlayback()) {
+            runCatching { setPictureInPictureParams(pictureInPictureParams()) }
+        }
+    }
+
+    private fun stopPreview() {
+        previewPlayer?.stop()
+        previewChannel = null
+    }
+
+    private fun selectSecondAudio(enabled: Boolean) {
+        secondAudio = enabled
+        if (enabled) {
+            activePlayer?.volume = 0f
+            secondPlayer?.volume = 1f
+        } else {
+            secondPlayer?.volume = 0f
+            activePlayer?.volume = 1f
+        }
+    }
+
+    private fun closeSecondChannel() {
+        secondPlayer?.stop()
+        secondChannel = null
+        choosingSecondChannel = false
+        selectSecondAudio(false)
+    }
+
+    private fun stopViewing() {
+        val player = activePlayer
+        activePlayer = null
+        player?.stop()
+        stopPreview()
+        closeSecondChannel()
+        selectedChannel = null
+        selectedRecording = null
+        sportsPlaybackChannels = emptyList()
+        fullScreen = false
+        waitingForRelay = false
+        showDiagnostics = false
+        refreshPictureInPicture()
     }
 
     private fun checkForUpdates(silent: Boolean = false) {
@@ -344,12 +439,12 @@ class MainActivity : ComponentActivity() {
         }.onFailure { updateStatus = "Could not open Android's package installer" }
     }
 
-    private fun logEvent(event: String) {
+    private fun logEvent(event: String, sessionId: String = playbackSessionId, preset: BufferPreset = bufferPreset) {
         // Callers pass only fixed labels or Media3 error codes. Never store stream URLs or exception messages.
         val entry = "${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())}  $event"
         logs = (logs + entry).takeLast(200)
         prefs.edit().putString("playback_log", JSONArray(logs).toString()).apply()
-        runCatching { PlaybackTelemetry.send(event, playbackSessionId, bufferPreset) }
+        runCatching { PlaybackTelemetry.send(event, sessionId, preset) }
     }
 
     private fun updateImmersiveMode(enabled: Boolean) {
@@ -527,6 +622,7 @@ class MainActivity : ComponentActivity() {
             message = "HLS recording is not supported yet; direct MPEG-TS only"
             return
         }
+        closeSecondChannel()
         activePlayer?.stop()
         activePlayer?.clearMediaItems()
         waitingForRelay = true
@@ -578,13 +674,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        BackHandler(fullScreen || selectedChannel != null || selectedRecording != null || confirmDelete != null || screen != "Home") {
+        LaunchedEffect(viewingMode, choosingSecondChannel) { refreshPictureInPicture() }
+        BackHandler(!floating && (fullScreen || selectedChannel != null || selectedRecording != null || confirmDelete != null || screen != "Home")) {
             when {
+                secondChannel != null -> closeSecondChannel()
                 fullScreen -> fullScreen = false
                 confirmDelete != null -> confirmDelete = null
-                selectedChannel != null -> { selectedChannel = null; waitingForRelay = false; showDiagnostics = false }
-                selectedRecording != null -> selectedRecording = null
-                else -> screen = "Home"
+                selectedChannel != null || selectedRecording != null -> stopViewing()
+                else -> { stopPreview(); screen = "Home" }
             }
         }
         val destinations = listOf("Home", "Live TV", "Favorites", "Sports", "Recordings", "Settings")
@@ -615,21 +712,14 @@ class MainActivity : ComponentActivity() {
                     val root = remember(record.id) { DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(record.treeUri)) }
                     val index = runCatching { root?.findFile("Recordings")?.findFile(record.id)?.findFile("index.m3u8") }.getOrNull()
                     if (index == null) Text("Recording media is unavailable. Reconnect the storage device.", color = Color.White)
-                    else PlayerScreen(index.uri.toString(), emptyMap(), true, record.channelName, compact, fullScreen, onBack = {
-                        selectedRecording = null
-                    })
+                    else PlayerScreen(index.uri.toString(), emptyMap(), true, record.channelName, compact, fullScreen, ::stopViewing)
                 }
                 selectedChannel != null -> {
                     val channel = selectedChannel!!
                     val playRelay = activeId == channel.id || waitingForRelay
                     val uri = if (playRelay) relayUrl.orEmpty() else channel.url
-                    PlayerScreen(uri, if (playRelay) emptyMap() else channel.headers, false, channel.name, compact, fullScreen, {
-                        selectedChannel = null
-                        previewChannel = null
-                        fullScreen = false
-                        waitingForRelay = false
-                        showDiagnostics = false
-                    }, channel)
+                    PlayerScreen(uri, if (playRelay) emptyMap() else channel.headers, false, channel.name, compact,
+                        fullScreen, ::stopViewing, channel)
                 }
                 screen == "Home" -> SmartersDashboard(isTv, playlistName.ifBlank { "My Playlist" }, channels.size, channels.count { it.favorite }, recordings.size,
                     updateVersion = availableUpdate?.versionName, onUpdate = { screen = "Settings" },
@@ -661,7 +751,7 @@ class MainActivity : ComponentActivity() {
                 else -> SettingsScreen()
                 }
                 }
-                if (!isTv && browsing && !fullScreen && screen != "Login") {
+                if (!floating && !isTv && browsing && !fullScreen && screen != "Login") {
                     Spacer(Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(destinations) { tab -> Button(onClick = { screen = tab; group = "All"; if (tab == "Recordings") refreshLists(); if (tab == "Sports") { sportsSelectedId = null; previewChannel = null; refreshSports() } }, modifier = Modifier.width(76.dp)) {
@@ -697,7 +787,8 @@ class MainActivity : ComponentActivity() {
             message = "Stop the current recording before changing channels"
             return
         }
-        previewPlayer?.stop()
+        stopPreview()
+        if (secondChannel?.let { it.id == channel.id || it.url == channel.url } == true) closeSecondChannel()
         if (selectedChannel?.id != channel.id) playbackSessionId = UUID.randomUUID().toString()
         selectedChannel = channel
         sportsPlaybackChannels = matchChannels.orEmpty()
@@ -736,7 +827,8 @@ class MainActivity : ComponentActivity() {
                 }
             },
             { previewPlayer = it },
-            { channel, immersive -> openChannel(channel, immersive) }, { toggleFavorite(it) }, { screen = "Home" })
+            { channel, immersive -> openChannel(channel, immersive) }, { toggleFavorite(it) },
+            { stopPreview(); screen = "Home" })
         else SmartersPhoneGuide(channels, favorites, query, { query = it }, group,
             { group = it }, { openChannel(it, false) }, { toggleFavorite(it) })
     }
@@ -786,6 +878,20 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SettingsScreen() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingsCard("Viewing mode") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ViewingMode.entries.forEach { mode ->
+                        Button(onClick = {
+                            viewingMode = mode
+                            prefs.edit().putString("viewing_mode", mode.name).apply()
+                        }) { Text(if (viewingMode == mode) "● ${mode.label}" else mode.label) }
+                    }
+                }
+                Text(if (viewingMode == ViewingMode.TV) "Streams stop when you leave the app."
+                    else if (supportsFloatingPlayback()) "Live TV floats when you leave. Close the floating window to stop."
+                    else "This device does not support a floating window. Streams stop when you leave.",
+                    color = Color.LightGray)
+            }
             SettingsCard("App updates") {
                 Text("Installed version ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
                 if (updateStatus.isNotBlank()) Text(updateStatus, color = Color(0xFFFFEB91))
@@ -809,7 +915,7 @@ class MainActivity : ComponentActivity() {
                     logEvent("Buffer preset: ${option.name}")
                 }) { Text(if (option == bufferPreset) "● ${option.label}" else option.label) } }
             }
-            Text("A larger target can smooth short drops but adds live delay. Stable targets 30–90s, but starts playback after 5s; the source may not deliver enough data to fill the target. Check actual buffer and incoming bytes in player diagnostics.", color = Color.LightGray)
+            Text("Adaptive builds an 8–30 second cushion on continuous live streams. Choose it if you prefer fewer interruptions and can watch farther behind live.", color = Color.LightGray)
             Spacer(Modifier.height(8.dp))
             Button(onClick = { autoReconnect = !autoReconnect; prefs.edit().putBoolean("auto_reconnect", autoReconnect).apply() }) {
                 Text(if (autoReconnect) "● Auto reconnect: On" else "Auto reconnect: Off")
@@ -879,6 +985,12 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             val context = LocalContext.current
+            val chosenPreset = bufferPreset
+            val adaptiveEnabled = !isRecording && usesAdaptiveLiveBuffer(chosenPreset, uri)
+            val loadControl = remember(uri, headers, chosenPreset, isRecording) {
+                streamLoadControl(chosenPreset, adaptiveEnabled)
+            }
+            val adaptiveBuffer = loadControl as? AdaptiveLiveBuffer
             val health = remember(uri, headers, bufferPreset) {
                 val source = when {
                     isRecording -> PlaybackSource.LOCAL
@@ -887,13 +999,10 @@ class MainActivity : ComponentActivity() {
                 }
                 PlaybackHealthTracker(context, source)
             }
-            val player = remember(uri, headers, bufferPreset, health) {
+            val player = remember(uri, headers, loadControl, health) {
                 val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
                     .setTransferListener(health.transferListener)
                 val data = DefaultDataSource.Factory(context, http)
-                val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMsForStreaming(bufferPreset.minMs, bufferPreset.maxMs, bufferPreset.startMs, bufferPreset.rebufferMs)
-                    .setPrioritizeTimeOverSizeThresholds(true).build()
                 ExoPlayer.Builder(context).setLoadControl(loadControl)
                     .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(data)).build()
             }
@@ -909,9 +1018,46 @@ class MainActivity : ComponentActivity() {
             var readySince by remember(uri) { mutableStateOf<Long?>(null) }
             var stallReconnectPending by remember(uri) { mutableStateOf(false) }
             var hasPlayed by remember(uri) { mutableStateOf(false) }
+            var paused by remember(player) { mutableStateOf(false) }
+            val continuity = remember(player) { PlaybackContinuity() }
+            val sessionId = remember(player) { playbackSessionId }
+            var actuallyPlayed by remember(player) { mutableStateOf(false) }
+            var adaptiveTarget by remember(player) { mutableIntStateOf(adaptiveBuffer?.targetSeconds ?: 0) }
+            fun sampleContinuity() {
+                if (isRecording) return
+                if (player.isPlaying) actuallyPlayed = true
+                val phase = when {
+                    player.isPlaying -> PlaybackContinuity.Phase.PLAYING
+                    actuallyPlayed && !paused && player.playWhenReady &&
+                        (player.playbackState == Player.STATE_BUFFERING || stallReconnectPending ||
+                            (playbackError.isNotBlank() && retryAttempt > 0)) -> PlaybackContinuity.Phase.INTERRUPTED
+                    else -> PlaybackContinuity.Phase.IDLE
+                }
+                continuity.update(phase, SystemClock.elapsedRealtime())
+            }
+            fun reportContinuity() {
+                val mode = if (adaptiveEnabled) "adaptive" else "fixed"
+                continuity.drain(mode)?.let { logEvent(it, sessionId, chosenPreset) }
+            }
+            val reconnect: () -> Unit = {
+                paused = false
+                playbackError = ""
+                retryAttempt = 0
+                stallReconnectPending = false
+                bufferStartedAt = null
+                player.stop()
+                player.prepare()
+                player.playWhenReady = true
+                logEvent("Manual reconnect")
+            }
             DisposableEffect(player, uri) {
                 activePlayer = player
+                player.volume = if (secondAudio && !floating) 0f else 1f
+                refreshPictureInPicture()
                 val listener = object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        sampleContinuity()
+                    }
                     override fun onPlaybackStateChanged(state: Int) {
                         playbackState = when (state) {
                             Player.STATE_BUFFERING -> "Buffering"
@@ -941,11 +1087,17 @@ class MainActivity : ComponentActivity() {
                     override fun onPlayerError(error: PlaybackException) {
                         playbackError = error.errorCodeName
                         playbackState = "Error"
+                        val snapshot = health.snapshot(player, incomingKbps)
                         logEvent("Playback error: ${error.errorCodeName}")
-                        logEvent(health.snapshot(player, incomingKbps).event("error"))
+                        logEvent(snapshot.event("error"))
                         val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                         val retryable = PlaybackRecovery.shouldRetry(error.errorCodeName, httpStatus)
-                        if (autoReconnect && retryable && retryAttempt < 5) retryAttempt++
+                        if (autoReconnect && retryable && retryAttempt < 5) {
+                            if (snapshot.bufferedSeconds <= 2) {
+                                adaptiveBuffer?.noteDepletion(snapshot.byteAgeSeconds ?: 0)
+                            }
+                            retryAttempt++
+                        }
                     }
                 }
                 player.addListener(listener)
@@ -959,14 +1111,20 @@ class MainActivity : ComponentActivity() {
                 player.prepare()
                 player.playWhenReady = true
                 onDispose {
+                    continuity.update(PlaybackContinuity.Phase.IDLE, SystemClock.elapsedRealtime())
+                    reportContinuity()
                     player.removeListener(listener)
                     player.removeAnalyticsListener(health.analyticsListener)
-                    if (activePlayer === player) activePlayer = null
+                    if (activePlayer === player) {
+                        activePlayer = null
+                        refreshPictureInPicture()
+                    }
                     player.release()
                 }
             }
             LaunchedEffect(player) {
                 val byteSamples = ArrayDeque<Pair<Long, Long>>()
+                var reportAt = SystemClock.elapsedRealtime() + 300_000
                 while (true) {
                     val now = SystemClock.elapsedRealtime()
                     val totalBytes = health.totalBytes()
@@ -978,9 +1136,25 @@ class MainActivity : ComponentActivity() {
                     val snapshot = health.snapshot(player, incomingKbps)
                     healthSnapshot = snapshot
                     bufferedSeconds = snapshot.bufferedSeconds
+                    if (adaptiveBuffer != null && adaptiveBuffer.targetSeconds != adaptiveTarget) {
+                        adaptiveTarget = adaptiveBuffer.targetSeconds
+                        logEvent("Adaptive cushion: target=${adaptiveTarget}s", sessionId, chosenPreset)
+                    }
+                    if (now >= reportAt) {
+                        sampleContinuity()
+                        reportContinuity()
+                        reportAt = now + 300_000
+                    }
                     if (readySince != null && System.currentTimeMillis() - readySince!! > 30_000) retryAttempt = 0
-                    if (autoReconnect && playbackState == "Buffering" && bufferStartedAt != null &&
-                        System.currentTimeMillis() - bufferStartedAt!! > PlaybackRecovery.stallTimeoutMs(hasPlayed) && retryAttempt < 5) {
+                    val fillingCushion = adaptiveEnabled && snapshot.bufferedSeconds >= 2 &&
+                        (snapshot.byteAgeSeconds ?: Int.MAX_VALUE) <= 3
+                    val timeout = if (fillingCushion) ADAPTIVE_FILL_LIMIT_MS + 9_000
+                        else PlaybackRecovery.stallTimeoutMs(hasPlayed)
+                    if (autoReconnect && !paused && playbackState == "Buffering" && bufferStartedAt != null &&
+                        System.currentTimeMillis() - bufferStartedAt!! > timeout && retryAttempt < 5) {
+                        if (snapshot.bufferedSeconds <= 2) {
+                            adaptiveBuffer?.noteDepletion(snapshot.byteAgeSeconds ?: 0)
+                        }
                         bufferStartedAt = null
                         stallReconnectPending = true
                         retryAttempt++
@@ -991,12 +1165,13 @@ class MainActivity : ComponentActivity() {
                     delay(1_000)
                 }
             }
-            LaunchedEffect(player, retryAttempt, stallReconnectPending) {
-                if (retryAttempt > 0 && (playbackError.isNotBlank() || stallReconnectPending)) {
+            LaunchedEffect(player, retryAttempt, stallReconnectPending, paused) {
+                if (!paused && retryAttempt > 0 && (playbackError.isNotBlank() || stallReconnectPending)) {
                     val waitSeconds = listOf(2, 4, 8, 16, 30)[retryAttempt - 1]
                     playbackState = "Reconnecting in ${waitSeconds}s ($retryAttempt/5)"
                     logEvent("Reconnect attempt $retryAttempt scheduled")
                     delay(waitSeconds * 1_000L)
+                    if (activePlayer !== player) return@LaunchedEffect
                     playbackError = ""
                     player.prepare()
                     player.playWhenReady = true
@@ -1004,7 +1179,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
             var controlsVisible by remember(uri) { mutableStateOf(true) }
-            var paused by remember(uri) { mutableStateOf(false) }
             var controlsTouched by remember(uri) { mutableIntStateOf(0) }
             val videoFocus = remember(uri) { FocusRequester() }
             val firstControlFocus = remember(uri) { FocusRequester() }
@@ -1018,8 +1192,9 @@ class MainActivity : ComponentActivity() {
                     moreControls = false
                 }
             }
-            LaunchedEffect(controlsVisible, immersive) {
-                if (channel != null && isTv && immersive) {
+            LaunchedEffect(controlsVisible, immersive, floating, secondChannel?.id, choosingSecondChannel) {
+                if (channel != null && isTv && immersive && !floating &&
+                    secondChannel == null && !choosingSecondChannel) {
                     if (controlsVisible) firstControlFocus.requestFocus() else videoFocus.requestFocus()
                 }
             }
@@ -1031,7 +1206,10 @@ class MainActivity : ComponentActivity() {
                     keepScreenOn = true
                     this.player = player
                 } },
-                    update = { it.player = player }, modifier = modifier)
+                    update = {
+                        it.player = player
+                        it.useController = channel == null && !floating
+                    }, onReset = null, onRelease = { it.player = null }, modifier = modifier)
             }
             val video: @Composable (Modifier) -> Unit = { modifier ->
                 Box(modifier.background(Color.Black).onPreviewKeyEvent { keyEvent ->
@@ -1068,7 +1246,13 @@ class MainActivity : ComponentActivity() {
                                 Text("$playbackState · buffer ${bufferedSeconds}s · stalls $bufferEvents", color = Color(0xFF9CE9E5), fontSize = 13.sp)
                                 Text("Last stall ${lastBufferSeconds}s · ${player.videoSize.width}×${player.videoSize.height}", color = Color.White, fontSize = 12.sp)
                                 Text("${if (format?.bitrate != null && format.bitrate > 0) "${format.bitrate / 1000} kb/s" else "bitrate unknown"} · ${bufferPreset.label}", color = Color.LightGray, fontSize = 12.sp)
-                                Text("Target ${bufferPreset.minMs / 1000}–${bufferPreset.maxMs / 1000}s · start ${bufferPreset.startMs / 1000}s · resume ${bufferPreset.rebufferMs / 1000}s", color = Color.LightGray, fontSize = 12.sp)
+                                if (adaptiveEnabled) Text("Adaptive cushion target: ${adaptiveTarget}s",
+                                    color = Color.LightGray, fontSize = 12.sp)
+                                else {
+                                    val fixed = if (chosenPreset == BufferPreset.ADAPTIVE) BufferPreset.STABLE else chosenPreset
+                                    Text("Target ${fixed.minMs / 1000}–${fixed.maxMs / 1000}s · start ${fixed.startMs / 1000}s · resume ${fixed.rebufferMs / 1000}s",
+                                        color = Color.LightGray, fontSize = 12.sp)
+                                }
                                 Text("Incoming $incomingKbps kb/s · last byte ${snapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"}", color = Color.White, fontSize = 12.sp)
                                 Text("${snapshot?.source?.name ?: "UNKNOWN"} · ${snapshot?.transport?.name ?: "UNKNOWN"} · internet ${if (snapshot?.validated == true) "yes" else "no"} · load ${snapshot?.loadFailure?.name ?: "NONE"} · dropped ${snapshot?.droppedFrames ?: 0}", color = Color.LightGray, fontSize = 12.sp)
                                 if (retryAttempt > 0) Text("Reconnect attempts: $retryAttempt/5", color = Color.LightGray, fontSize = 12.sp)
@@ -1117,8 +1301,10 @@ class MainActivity : ComponentActivity() {
                                         if (RecordingRuntime.channelId == channel.id) PlayerAction("■", "Stop REC", onFocus = keepControls) { keepControls(); stopRecording() }
                                         else if (RecordingRuntime.channelId == null && !waitingForRelay) PlayerAction("●", "Record", onFocus = keepControls) { keepControls(); startRecording(channel) }
                                         PlayerAction("↻", "Reconnect", onFocus = keepControls) {
-                                        keepControls(); playbackError = ""; retryAttempt = 0; player.stop(); player.prepare()
-                                        player.playWhenReady = true; paused = false; logEvent("Manual reconnect")
+                                            keepControls(); reconnect()
+                                        }
+                                        if (canOpenSecondChannel()) PlayerAction("▥", "2 channels", onFocus = keepControls) {
+                                            keepControls(); choosingSecondChannel = true
                                         }
                                         PlayerAction("▤", "Diagnostics", onFocus = keepControls) { keepControls(); showDiagnostics = !showDiagnostics }
                                         PlayerAction("✕", "Exit", onFocus = keepControls) { onBack() }
@@ -1136,42 +1322,166 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if (channel != null) WatchingLayout(channel, immersive, video)
+            val secondary = secondChannel
+            if (channel != null && floating) {
+                playerView(Modifier.fillMaxWidth().weight(1f).background(Color.Black))
+            } else if (channel != null && secondary != null) {
+                DualChannelView(channel, secondary, playerView, paused) {
+                    paused = !paused
+                    player.playWhenReady = !paused
+                }
+            } else if (channel != null) WatchingLayout(channel, immersive, reconnect, video)
             else if (immersive) video(Modifier.fillMaxWidth().weight(1f))
             else {
                 video(if (compact) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxWidth().weight(1f))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { fullScreen = true }) { Text("⛶ Full screen") }
                     Button(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide diagnostics" else "Live diagnostics") }
-                    Button(onClick = { playbackError = ""; retryAttempt = 0; player.stop(); player.prepare(); player.playWhenReady = true; logEvent("Manual reconnect") }) { Text("Reconnect") }
+                    Button(onClick = reconnect) { Text("Reconnect") }
                 }
                 if (showDiagnostics) Text("$playbackState · buffer ${bufferedSeconds}s · incoming $incomingKbps kb/s · last byte ${healthSnapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"} · load ${healthSnapshot?.loadFailure?.name ?: "NONE"} · stalls $bufferEvents · last stall ${lastBufferSeconds}s", color = Color(0xFF6DE0D8))
                 if (playbackError.isNotBlank()) Text("Playback error: $playbackError", color = Color(0xFFFFD166))
+            }
+            if (channel != null && choosingSecondChannel && !floating) {
+                SecondChannelPicker(channel) { picked ->
+                    if (canOpenSecondChannel() && picked.id != channel.id && picked.id != secondChannel?.id) {
+                        secondPlayer?.stop()
+                        selectSecondAudio(false)
+                        secondChannel = picked
+                        fullScreen = true
+                    }
+                    choosingSecondChannel = false
+                }
             }
         }
         if (!immersive && channel == null) Button(onClick = onBack) { Text("Back to list") }
     }
 
     @Composable
-    private fun ColumnScope.WatchingLayout(channel: Channel, immersive: Boolean, video: @Composable (Modifier) -> Unit) {
+    private fun ColumnScope.WatchingLayout(channel: Channel, immersive: Boolean, onReconnect: () -> Unit = {},
+                                          video: @Composable (Modifier) -> Unit) {
         if (immersive) video(Modifier.fillMaxWidth().weight(1f))
         else if (LocalIsTv.current) SmartersTvGuide(channels, screen == "Favorites", query, { query = it }, group,
             { group = it }, channel, { openChannel(it, false) }, null, { previewPlayer = it },
             { selected, expand -> openChannel(selected, expand) }, { toggleFavorite(it) },
-            { selectedChannel = null; screen = "Home" }, playerContent = { video(Modifier.fillMaxSize()) },
+            { stopViewing(); screen = "Home" }, playerContent = { video(Modifier.fillMaxSize()) },
             onExpand = { fullScreen = true },
             onRecord = if (RecordingRuntime.channelId == channel.id ||
                 (RecordingRuntime.channelId == null && !waitingForRelay)) {
                 { if (RecordingRuntime.channelId == channel.id) stopRecording() else startRecording(channel) }
             } else null,
             recording = RecordingRuntime.channelId == channel.id,
-            onReconnect = {
-                activePlayer?.run { stop(); prepare(); playWhenReady = true }
-                logEvent("Manual reconnect")
-            },
-            onDiagnostics = { showDiagnostics = !showDiagnostics })
+            onReconnect = onReconnect,
+            onDiagnostics = { showDiagnostics = !showDiagnostics },
+            onSecondChannel = if (canOpenSecondChannel()) ({ choosingSecondChannel = true }) else null)
         else SmartersPhoneGuide(channels, screen == "Favorites", query, { query = it }, group,
             { group = it }, { openChannel(it, it.id == channel.id) }, { toggleFavorite(it) },
-            playerContent = { video(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) }, nowPlaying = channel)
+            playerContent = {
+                video(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                if (canOpenSecondChannel()) Button(onClick = { choosingSecondChannel = true }) { Text("2 channels") }
+            }, nowPlaying = channel)
+    }
+
+    private fun canOpenSecondChannel() = RecordingRuntime.channelId == null && !waitingForRelay
+
+    @Composable
+    private fun ColumnScope.DualChannelView(
+        primary: Channel,
+        secondary: Channel,
+        primaryVideo: @Composable (Modifier) -> Unit,
+        primaryPaused: Boolean,
+        onPrimaryToggle: () -> Unit
+    ) {
+        val closeFocus = remember { FocusRequester() }
+        val tv = LocalIsTv.current
+        LaunchedEffect(tv, choosingSecondChannel) {
+            if (tv && !choosingSecondChannel) closeFocus.requestFocus()
+        }
+        val first: @Composable (Modifier) -> Unit = { pane ->
+            SplitPane(primary.name, !secondAudio, pane) { primaryVideo(Modifier.fillMaxSize()) }
+        }
+        val second: @Composable (Modifier) -> Unit = { pane ->
+            SplitPane(secondary.name, secondAudio, pane) {
+                TvPreviewPlayer(secondary, secondary.url, { player ->
+                    secondPlayer = player
+                    player?.volume = if (secondAudio && !floating) 1f else 0f
+                }, failureLabel = "Second channel unavailable")
+            }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+            if (maxWidth >= maxHeight) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    first(Modifier.weight(1f).fillMaxHeight())
+                    second(Modifier.weight(1f).fillMaxHeight())
+                }
+            } else {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    first(Modifier.weight(1f).fillMaxWidth())
+                    second(Modifier.weight(1f).fillMaxWidth())
+                }
+            }
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(onClick = { selectSecondAudio(!secondAudio) }) {
+                Text(if (secondAudio) "Listen to channel 1" else "Listen to channel 2")
+            }
+            Button(onClick = onPrimaryToggle) { Text(if (primaryPaused) "Play channel 1" else "Pause channel 1") }
+            Button(onClick = { choosingSecondChannel = true }) { Text("Change channel 2") }
+            Button(onClick = ::closeSecondChannel, modifier = Modifier.focusRequester(closeFocus)) {
+                Text("Close split view")
+            }
+        }
+    }
+
+    @Composable
+    private fun SplitPane(title: String, audible: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+        Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+            content()
+            Text(if (audible) "♪  $title" else title, color = Color.White, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopStart)
+                    .background(Color(0xC0000000)).padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+    }
+
+    @Composable
+    private fun SecondChannelPicker(primary: Channel, onPick: (Channel) -> Unit) {
+        var search by remember { mutableStateOf("") }
+        val candidates = remember(channels, primary.id) {
+            channels.filter { it.id != primary.id && it.url != primary.url }.sortedBy { !it.favorite }
+        }
+        val visible = remember(candidates, search) {
+            val term = search.trim()
+            candidates.filter { it.name.contains(term, true) || it.group.contains(term, true) }
+        }
+        val tv = LocalIsTv.current
+        Dialog(onDismissRequest = { choosingSecondChannel = false }) {
+            val cancelFocus = remember { FocusRequester() }
+            LaunchedEffect(tv) { if (tv) cancelFocus.requestFocus() }
+            Column(Modifier.fillMaxWidth().fillMaxHeight(0.78f)
+                .clip(RoundedCornerShape(14.dp)).background(Color(0xFF10203A)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Choose channel 2", color = Color.White, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                    Button(onClick = { choosingSecondChannel = false }, modifier = Modifier.focusRequester(cancelFocus)) {
+                        Text("Cancel")
+                    }
+                }
+                BasicTextField(search, { search = it }, singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF243850)).padding(12.dp),
+                    decorationBox = { input ->
+                        if (search.isEmpty()) Text("Search channels", color = Color.LightGray)
+                        input()
+                    })
+                if (visible.isEmpty()) Text("No matching channels", color = Color.LightGray)
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(visible, key = { it.id }) { channel ->
+                        Button(onClick = { onPick(channel) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(channel.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
