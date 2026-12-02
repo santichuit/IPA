@@ -10,6 +10,13 @@ object M3uParser {
     private val allowedHeaders = setOf("user-agent", "referer", "origin")
     const val MAX_CHANNELS = 100_000
 
+    internal fun guideUrl(header: String, base: String): String? {
+        if (!header.trim().removePrefix("\uFEFF").startsWith("#EXTM3U", true)) return null
+        return attribute.findAll(header).filter { it.groupValues[1].lowercase() in setOf("x-tvg-url", "url-tvg", "tvg-url") }
+            .flatMap { it.groupValues.drop(2).firstOrNull(String::isNotEmpty).orEmpty().split(',').asSequence() }
+            .filter(String::isNotBlank).mapNotNull { EpgSource.httpUrl(it, base) }.firstOrNull()
+    }
+
     fun parse(reader: BufferedReader, playlistKey: String): List<Channel> {
         val channels = ArrayList<Channel>()
         val seen = HashMap<String, Int>()

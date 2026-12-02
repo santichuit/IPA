@@ -13,7 +13,29 @@ object PlaylistSource {
 
     fun read(context: Context, source: String): List<Channel> {
         val uri = Uri.parse(source)
-        val stream = when (uri.scheme?.lowercase()) {
+        return open(context, source).use { input ->
+            val bounded = BoundedInputStream(input, MAX_BYTES)
+            val reader = BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), 64 * 1024)
+            val identity = if (uri.scheme == "http" || uri.scheme == "https")
+                "${uri.scheme}://${uri.host}${uri.path}" else source
+            M3uParser.parse(reader, M3uParser.sha256(identity))
+        }
+    }
+
+    internal fun guideUrl(context: Context, source: String): String? =
+        open(context, source).buffered().use { input ->
+            val header = java.io.ByteArrayOutputStream()
+            repeat(16_384) {
+                val byte = input.read()
+                if (byte == -1 || byte == 10) return@use M3uParser.guideUrl(header.toString("UTF-8"), source)
+                header.write(byte)
+            }
+            null
+        }
+
+    private fun open(context: Context, source: String): InputStream {
+        val uri = Uri.parse(source)
+        return when (uri.scheme?.lowercase()) {
             "content" -> context.contentResolver.openInputStream(uri) ?: error("Cannot open playlist")
             "http", "https" -> {
                 val connection = URL(source).openConnection() as HttpURLConnection
@@ -35,13 +57,6 @@ object PlaylistSource {
                 }
             }
             else -> error("Select an M3U file or enter an HTTP(S) URL")
-        }
-        return stream.use { input ->
-            val bounded = BoundedInputStream(input, MAX_BYTES)
-            val reader = BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), 64 * 1024)
-            val identity = if (uri.scheme == "http" || uri.scheme == "https")
-                "${uri.scheme}://${uri.host}${uri.path}" else source
-            M3uParser.parse(reader, M3uParser.sha256(identity))
         }
     }
 }

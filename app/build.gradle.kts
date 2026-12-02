@@ -23,8 +23,8 @@ android {
         applicationId = "dev.personaliptv"
         minSdk = 28
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.13.12"
+        versionCode = 30
+        versionName = "0.13.13"
         buildConfigField("String", "UPDATE_MANIFEST_URL",
             "\"https://github.com/santichuit/IPA/releases/latest/download/latest.json\"")
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
@@ -51,4 +51,5 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("io.sentry:sentry-android:8.66.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
 }

@@ -141,7 +141,7 @@ private fun HeroTile(
 fun SmartersDashboard(
     isTv: Boolean, profileName: String, channelCount: Int, favoriteCount: Int, recordingCount: Int,
     updateVersion: String?, onUpdate: () -> Unit,
-    onLive: () -> Unit, onFavorites: () -> Unit, onSports: () -> Unit,
+    onLive: () -> Unit, onFavorites: () -> Unit, onSports: () -> Unit, onGuide: () -> Unit,
     onRecordings: () -> Unit, onSettings: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF07112B), ink)))
@@ -171,8 +171,8 @@ fun SmartersDashboard(
             }
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                FocusSurface(Modifier.weight(1f).height(70.dp), fill = Color(0xFF72AC8E), onClick = onLive) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("▣  BROWSE CHANNELS", color = Color.White, fontWeight = FontWeight.Bold) }
+                FocusSurface(Modifier.weight(1f).height(70.dp), fill = Color(0xFF215F75), onClick = onGuide) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("▤  TV GUIDE", color = Color.White, fontWeight = FontWeight.Bold) }
                 }
                 FocusSurface(Modifier.weight(1f).height(70.dp), fill = Color(0xFF72AC8E), onClick = onFavorites) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("★  YOUR FAVORITES", color = Color.White, fontWeight = FontWeight.Bold) }
@@ -193,7 +193,8 @@ fun SmartersDashboard(
                 HeroTile("RECORDINGS", "▤", "$recordingCount saved", listOf(Color(0xFF9B45C5), Color(0xFF398DD8)), Modifier.weight(1f).fillMaxHeight(), onRecordings)
             }
             Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth().height(116.dp)) {
+            Row(Modifier.fillMaxWidth().height(116.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HeroTile("TV GUIDE", "▤", "Now & next", listOf(Color(0xFF215F75), Color(0xFF287A81)), Modifier.weight(1f).fillMaxHeight(), onGuide)
                 HeroTile("SETTINGS", "⚙", "Playlist & playback", listOf(Color(0xFF2F6579), Color(0xFF26847E)), Modifier.weight(1f).fillMaxHeight(), onSettings)
             }
         }
@@ -425,9 +426,12 @@ fun SmartersTvGuide(
     recording: Boolean = false,
     onReconnect: (() -> Unit)? = null,
     onDiagnostics: (() -> Unit)? = null,
-    onSecondChannel: (() -> Unit)? = null
+    onSecondChannel: (() -> Unit)? = null,
+    onEpg: (() -> Unit)? = null
 ) {
     val source = remember(channels, favorites) { channels.filter { !favorites || it.favorite } }
+    val epg = LocalEpgGuide.current
+    val guideTime = if (epg != null) guideClock() else 0L
     val groups = remember(source) { source.groupingBy { it.group }.eachCount().toList().sortedBy { it.first.lowercase() } }
     val visible = remember(source, query, group) {
         source.filter { (group == "All" || it.group == group) && it.name.contains(query, true) }
@@ -449,7 +453,10 @@ fun SmartersTvGuide(
             }
             Text(if (favorites) "FAVOURITES" else "LIVE TV", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            GuideSearch(query, onQuery, Modifier.width(300.dp))
+            GuideSearch(query, onQuery, Modifier.weight(1f))
+            if (onEpg != null) FocusSurface(Modifier.width(90.dp).height(46.dp), onClick = onEpg) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("TV GUIDE", color = Color.White) }
+            }
             LiveClock(showDate = true)
         }
         Spacer(Modifier.height(16.dp))
@@ -488,7 +495,8 @@ fun SmartersTvGuide(
                                     Logo(channel, Modifier.size(52.dp)); Spacer(Modifier.width(9.dp))
                                     Column {
                                         Text(channel.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(channel.group, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(epg?.nowOn(channel, guideTime)?.title ?: channel.group, color = muted,
+                                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -512,6 +520,7 @@ fun SmartersTvGuide(
                 Text(preview?.name ?: "Live TV", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(preview?.group ?: "Choose a category and channel", color = muted)
+                preview?.let { NowNext(it) }
                 Spacer(Modifier.height(14.dp))
                 if (playerContent != null && preview != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -562,9 +571,12 @@ fun SmartersTvGuide(
 fun SmartersPhoneGuide(
     channels: List<Channel>, favorites: Boolean, query: String, onQuery: (String) -> Unit,
     group: String, onGroup: (String) -> Unit, onPlay: (Channel) -> Unit, onFavorite: (Channel) -> Unit,
-    playerContent: (@Composable () -> Unit)? = null, nowPlaying: Channel? = null
+    playerContent: (@Composable () -> Unit)? = null, nowPlaying: Channel? = null,
+    onEpg: (() -> Unit)? = null
 ) {
     val source = remember(channels, favorites) { channels.filter { !favorites || it.favorite } }
+    val epg = LocalEpgGuide.current
+    val guideTime = if (epg != null) guideClock() else 0L
     val groups = remember(source) { listOf("All") + source.map { it.group }.distinct().sorted() }
     val visible = remember(source, query, group) {
         source.filter { (group == "All" || it.group == group) && it.name.contains(query, true) }
@@ -582,11 +594,17 @@ fun SmartersPhoneGuide(
                     Text(nowPlaying?.name ?: "Now playing", color = Color.White, fontSize = 17.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(nowPlaying?.group.orEmpty(), color = muted, fontSize = 12.sp)
+                    nowPlaying?.let { NowNext(it) }
                 }
                 Text("● LIVE", color = Color(0xFF8EE2DE), fontSize = 12.sp)
             }
         }
-        GuideSearch(query, onQuery, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            GuideSearch(query, onQuery, Modifier.weight(1f))
+            if (onEpg != null) FocusSurface(Modifier.width(82.dp).height(40.dp), onClick = onEpg) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("TV Guide", color = Color.White, fontSize = 13.sp) }
+            }
+        }
         Spacer(Modifier.height(9.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             items(groups) { name ->
@@ -611,7 +629,7 @@ fun SmartersPhoneGuide(
                             Column {
                                 Text(channel.name, color = Color.White, fontSize = 16.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(channel.group, color = muted, fontSize = 12.sp,
+                                Text(epg?.nowOn(channel, guideTime)?.title ?: channel.group, color = muted, fontSize = 12.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }

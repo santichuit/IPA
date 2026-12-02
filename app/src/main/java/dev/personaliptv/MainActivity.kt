@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
@@ -100,6 +101,8 @@ import androidx.tv.material3.MaterialTheme as TvMaterialTheme
 import androidx.tv.material3.Text as TvText
 import dev.personaliptv.data.AppDatabase
 import dev.personaliptv.data.CatalogSource
+import dev.personaliptv.data.EpgGuide
+import dev.personaliptv.data.EpgSource
 import dev.personaliptv.data.Channel
 import dev.personaliptv.data.FavoriteNavigator
 import dev.personaliptv.data.LiveMatch
@@ -186,6 +189,14 @@ class MainActivity : ComponentActivity() {
     private var group by mutableStateOf("All")
     private var fullScreen by mutableStateOf(false)
     private var viewingMode by mutableStateOf(ViewingMode.PHONE)
+    private var guideOpen by mutableStateOf(false)
+    private var epgGuide by mutableStateOf<EpgGuide?>(null)
+    private var epgLoading by mutableStateOf(false)
+    private var epgStatus by mutableStateOf("")
+    private var epgInput by mutableStateOf("")
+    private var epgGeneration = 0
+    private var epgLastAttempt = 0L
+    private var epgRequest: Triple<CatalogSource?, String, Set<String>>? = null
     private var floating by mutableStateOf(false)
     private var secondChannel by mutableStateOf<Channel?>(null)
     private var choosingSecondChannel by mutableStateOf(false)
@@ -270,6 +281,7 @@ class MainActivity : ComponentActivity() {
         xtreamUsername = prefs.getString("xtream_username", "").orEmpty()
         xtreamPassword = prefs.getString("xtream_password", "").orEmpty()
         playlistName = prefs.getString("profile_name", "").orEmpty()
+        epgInput = prefs.getString("epg_url", "").orEmpty()
         bufferPreset = BufferPreset.from(prefs.getString("buffer_preset", null))
         autoReconnect = prefs.getBoolean("auto_reconnect", true)
         prefs.edit().remove("sports_api_key").apply()
@@ -299,7 +311,7 @@ class MainActivity : ComponentActivity() {
         viewingMode = ViewingMode.entries.firstOrNull { it.name == prefs.getString("viewing_mode", null) } ?: defaultMode
         setContent {
             CompositionLocalProvider(LocalIsTv provides isTv, LocalBufferPreset provides bufferPreset,
-                LocalVideoResolutionObserver provides ::rememberVideoResolution) {
+                LocalVideoResolutionObserver provides ::rememberVideoResolution, LocalEpgGuide provides epgGuide) {
                 if (isTv) TvMaterialTheme { AppScreen() }
                 else MobileMaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65D6D1))) { AppScreen() }
             }
@@ -338,6 +350,7 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         floating = isInPictureInPictureMode
         if (floating) {
+            guideOpen = false
             choosingSecondChannel = false
             secondPlayer?.stop()
             selectSecondAudio(false)
@@ -514,10 +527,73 @@ class MainActivity : ComponentActivity() {
                     channels = loadedChannels
                     rematchCurrentSports()
                 }
+                refreshEpg()
                 recordings = loadedRecordings
                 if (loadedChannels.isEmpty() && screen == "Home") screen = "Login"
             }
         }.start()
+    }
+
+    private fun openEpg() {
+        guideOpen = true
+        refreshEpg()
+    }
+
+    private fun refreshEpg(force: Boolean = false) {
+        if (channels.isEmpty()) {
+            if (guideOpen) epgStatus = "Import a channel playlist to use the guide."
+            return
+        }
+        val source = PlaylistCatalog.savedSource(prefs)
+        val overrideUrl = prefs.getString("epg_url", "").orEmpty()
+        val ids = channels.asSequence().map { EpgSource.key(it.tvgId) }.filter(String::isNotEmpty).toSet()
+        val request = Triple(source, overrideUrl, ids)
+        val previous = epgRequest
+        val now = System.currentTimeMillis()
+        val fresh = epgGuide?.let { now - it.fetchedAt in 0 until EpgSource.FRESH_MS } == true
+        if (request == previous && (epgLoading || (!force && (fresh || now - epgLastAttempt in 0 until 10 * 60_000L)))) return
+        if (previous?.first != source || previous?.second != overrideUrl) epgGuide = null
+        epgRequest = request
+        epgLastAttempt = now
+        val generation = ++epgGeneration
+        if (ids.isEmpty()) {
+            epgGuide = null
+            epgLoading = false
+            epgStatus = "This playlist has no guide channel IDs."
+            return
+        }
+        epgLoading = true
+        epgStatus = "Updating TV guide…"
+        val app = applicationContext
+        Thread({
+            val result = runCatching {
+                val url = overrideUrl.takeIf(String::isNotBlank) ?: EpgSource.automaticUrl(app, source, force)
+                    ?: return@runCatching null
+                val key = EpgSource.cacheKey(url, ids)
+                val cached = EpgSource.readCache(app, key)
+                if (cached != null) {
+                    if (!force && System.currentTimeMillis() - cached.fetchedAt in 0 until EpgSource.FRESH_MS) {
+                        return@runCatching cached
+                    }
+                    runOnUiThread { if (epgGeneration == generation && !isDestroyed) epgGuide = cached }
+                }
+                val fresh = EpgSource.fetch(url, ids)
+                require(fresh.programmes.isNotEmpty() || cached == null) { "No matching guide programmes" }
+                runCatching { EpgSource.writeCache(app, key, fresh) }
+                fresh
+            }
+            runOnUiThread {
+                if (generation != epgGeneration || isDestroyed) return@runOnUiThread
+                epgLoading = false
+                result.onSuccess { guide ->
+                    epgGuide = guide
+                    epgStatus = if (guide == null) "No XMLTV source was found. Add one in Guide settings." else ""
+                }.onFailure {
+                    epgStatus = if (epgGuide != null) "Could not refresh the guide. Showing saved listings."
+                        else "Could not load the TV guide. Check the source in Guide settings."
+                }
+            }
+        }, "xmltv-guide").start()
     }
 
     private fun rematchCurrentSports() {
@@ -793,6 +869,7 @@ class MainActivity : ComponentActivity() {
                     onLive = { screen = "Live TV"; group = "All" },
                     onFavorites = { screen = "Favorites"; group = "All" },
                     onSports = { screen = "Sports"; sportsSelectedId = null; previewChannel = null; refreshSports() },
+                    onGuide = ::openEpg,
                     onRecordings = { screen = "Recordings"; refreshLists() },
                     onSettings = { screen = "Settings" })
                 screen == "Live TV" || screen == "Favorites" -> LiveList(screen == "Favorites")
@@ -826,6 +903,19 @@ class MainActivity : ComponentActivity() {
                         } }
                     }
                 }
+        }
+        if (guideOpen && !floating) {
+            Dialog(onDismissRequest = { guideOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                EpgScreen(isTv, channels, epgGuide, selectedChannel ?: previewChannel, epgLoading, epgStatus,
+                    onRefresh = { refreshEpg(force = true) },
+                    onSettings = { guideOpen = false; stopViewing(); screen = "Settings" },
+                    onClose = { guideOpen = false },
+                    onWatch = { channel ->
+                        guideOpen = false
+                        if (selectedChannel?.id == channel.id) fullScreen = true
+                        else openChannel(channel)
+                    })
+            }
         }
     }
 
@@ -896,9 +986,9 @@ class MainActivity : ComponentActivity() {
             },
             { previewPlayer = it },
             { channel, immersive -> openChannel(channel, immersive) }, { toggleFavorite(it) },
-            { stopPreview(); screen = "Home" })
+            { stopPreview(); screen = "Home" }, onEpg = ::openEpg)
         else SmartersPhoneGuide(channels, favorites, query, { query = it }, group,
-            { group = it }, { openChannel(it, false) }, { toggleFavorite(it) })
+            { group = it }, { openChannel(it, false) }, { toggleFavorite(it) }, onEpg = ::openEpg)
     }
 
     @Composable
@@ -1006,6 +1096,20 @@ class MainActivity : ComponentActivity() {
                 Text("Covers ten major first divisions, Argentina, Israel, and UEFA club competitions. Broadcast names are matched to your playlist; a listing does not guarantee the stream is playing that game.",
                     color = Color.LightGray)
             }
+            SettingsCard("TV Guide (EPG)") {
+                Text("Leave the URL blank to use the guide advertised by your playlist or Xtream account.", color = Color.LightGray)
+                Input(epgInput, { epgInput = it }, "https://…/guide.xml or .xml.gz", Modifier.fillMaxWidth(), secret = true)
+                Button(onClick = {
+                    val url = epgInput.trim()
+                    if (url.isNotEmpty() && EpgSource.httpUrl(url) == null) {
+                        epgStatus = "Enter an HTTP or HTTPS XMLTV URL."
+                    } else {
+                        prefs.edit().putString("epg_url", url).apply()
+                        refreshEpg(force = true)
+                    }
+                }) { Text("Save and refresh guide") }
+                if (epgStatus.isNotBlank()) Text(epgStatus, color = Color.LightGray)
+            }
             SettingsCard("Playlist") {
             if (savedRemotePlaylist) {
                 Text("The saved source refreshes daily when Android can reach the network.", color = Color.LightGray)
@@ -1034,7 +1138,7 @@ class MainActivity : ComponentActivity() {
             SettingsCard("Recording folder") {
             Text(if (prefs.contains("tree")) "Folder selected" else "No folder selected", color = Color.LightGray)
             Button(onClick = { pickFolder.launch(null) }) { Text("Choose folder") }
-            Text("Recording supports unprotected HTTP MPEG-TS. HLS recording, EPG, scheduling and time shift are planned later.", color = Color.LightGray)
+            Text("Recording supports unprotected HTTP MPEG-TS.", color = Color.LightGray)
             }
         }
     }
@@ -1095,6 +1199,7 @@ class MainActivity : ComponentActivity() {
             var bufferedSeconds by remember(player) { mutableIntStateOf(0) }
             var incomingKbps by remember(player) { mutableIntStateOf(0) }
             var healthSnapshot by remember(player) { mutableStateOf<PlaybackHealthSnapshot?>(null) }
+            var replayWindow by remember(player) { mutableStateOf<LiveReplayWindow?>(null) }
             var retryAttempt by remember(player) { mutableIntStateOf(0) }
             var readySince by remember(player) { mutableStateOf<Long?>(null) }
             var stallReconnectPending by remember(player) { mutableStateOf(false) }
@@ -1146,6 +1251,7 @@ class MainActivity : ComponentActivity() {
 
                     override fun onEvents(player: Player, events: Player.Events) {
                         monitor.onEvents(recovering())
+                        replayWindow = LiveReplayWindow.current(player)
                     }
                     override fun onPlaybackStateChanged(state: Int) {
                         playbackState = when (state) {
@@ -1260,6 +1366,12 @@ class MainActivity : ComponentActivity() {
             val videoFocus = remember(uri) { FocusRequester() }
             val firstControlFocus = remember(uri) { FocusRequester() }
             val isTv = LocalIsTv.current
+            fun startOverPosition(): Long? {
+                val live = LiveReplayWindow.current(player) ?: return null
+                val positionTime = live.startTimeMs?.plus(player.currentPosition) ?: return null
+                val programme = channel?.let { epgGuide?.nowOn(it, positionTime) } ?: return null
+                return live.positionFor(programme.start)
+            }
             val keepControls: () -> Unit = { controlsTouched += 1 }
             var moreControls by remember(uri) { mutableStateOf(false) }
             LaunchedEffect(uri, controlsVisible, controlsTouched, immersive) {
@@ -1357,6 +1469,7 @@ class MainActivity : ComponentActivity() {
                                     Text(if (playbackState == "Playing") "● LIVE" else playbackState,
                                         color = if (playbackState == "Playing") Color(0xFF8EE2DE) else Color(0xFFFFD166), fontSize = 12.sp)
                                 }
+                                if (epgGuide != null) NowNext(channel)
                                 Spacer(Modifier.height(8.dp))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -1386,11 +1499,32 @@ class MainActivity : ComponentActivity() {
                                         PlayerAction("↻", "Reconnect", onFocus = keepControls) {
                                             keepControls(); reconnect()
                                         }
+                                        PlayerAction("▤", "TV Guide", onFocus = keepControls) { keepControls(); openEpg() }
                                         if (canOpenSecondChannel()) PlayerAction("▥", "2 channels", onFocus = keepControls) {
                                             keepControls(); choosingSecondChannel = true
                                         }
                                         PlayerAction("▤", "Diagnostics", onFocus = keepControls) { keepControls(); showDiagnostics = !showDiagnostics }
                                         PlayerAction("✕", "Exit", onFocus = keepControls) { onBack() }
+                                    }
+                                    if (replayWindow != null) {
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            PlayerAction("↶", "Back 30s", onFocus = keepControls) {
+                                                keepControls()
+                                                if (LiveReplayWindow.current(player) != null)
+                                                    player.seekTo((player.currentPosition - 30_000L).coerceAtLeast(0))
+                                            }
+                                            if (startOverPosition() != null) {
+                                                PlayerAction("⏮", "Start over", onFocus = keepControls) {
+                                                    keepControls()
+                                                    startOverPosition()?.let { player.seekTo(it) }
+                                                }
+                                            }
+                                            PlayerAction("▶", "Go live", onFocus = keepControls) {
+                                                keepControls()
+                                                if (LiveReplayWindow.current(player) != null) player.seekToDefaultPosition()
+                                            }
+                                        }
                                     }
                                 }
                                 if (playbackError.isNotBlank()) Text("Playback error: $playbackError", color = Color(0xFFFFD166), fontSize = 13.sp)
@@ -1456,13 +1590,14 @@ class MainActivity : ComponentActivity() {
             recording = RecordingRuntime.channelId == channel.id,
             onReconnect = onReconnect,
             onDiagnostics = { showDiagnostics = !showDiagnostics },
-            onSecondChannel = if (canOpenSecondChannel()) ({ choosingSecondChannel = true }) else null)
+            onSecondChannel = if (canOpenSecondChannel()) ({ choosingSecondChannel = true }) else null,
+            onEpg = ::openEpg)
         else SmartersPhoneGuide(channels, screen == "Favorites", query, { query = it }, group,
             { group = it }, { openChannel(it, it.id == channel.id) }, { toggleFavorite(it) },
             playerContent = {
                 video(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                 if (canOpenSecondChannel()) Button(onClick = { choosingSecondChannel = true }) { Text("2 channels") }
-            }, nowPlaying = channel)
+            }, nowPlaying = channel, onEpg = ::openEpg)
     }
 
     private fun canOpenSecondChannel() = RecordingRuntime.channelId == null && !waitingForRelay

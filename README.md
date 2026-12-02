@@ -32,6 +32,12 @@ For a phone smoke test, transfer the APK to the phone and install it, or use `ad
 
 Sports shows live matches in the [selected competitions](SPORTS_PLAN.md#initial-competition-coverage), International TV listings when a LiveSoccerTV match page can be paired, and matching channels from your playlist. Selecting a game shows its playable playlist channels first; on TV they sit beside a mini player, while on a phone they appear below the game. Possible matches stay separate for checking. **Browse international broadcasters** reveals source stations, starting with Argentina, Israel, USA, and any matched stations; **Show all countries** reveals the full listing. Use **Match another playlist channel** to save a station alias when automatic matching misses a stream. No account, API key, or paid service is required. Listings and channel-match accuracy still need validation on the Xiaomi during real games.
 
+### TV Guide
+
+Open **TV Guide** from Home or Live TV. Browse the timeline on TV or Now & Next on a phone, select a programme for details, and use **Watch live** to tune its channel. The app discovers XMLTV from the saved M3U or Xtream account. If the guide stays empty, add an XMLTV URL under **Settings → TV Guide (EPG)**. Listings are matched by playlist guide ID.
+
+On seekable live streams, the player's **More** menu offers **Back 30s** and **Go live**. **Start over** appears when the current programme's start is still in the stream's seekable window.
+
 The app stores playlist sources, including any provider tokens, in app private storage. It does not export them or include them in USB metadata. Only use streams for which playback and recording are authorized. The app does not bypass DRM or provider limits.
 
 ## Test status
@@ -53,7 +59,7 @@ The app stores playlist sources, including any provider tokens, in app private s
 ## Current limits
 
 - Sports uses ESPN fixtures and on-device LiveSoccerTV International TV lookups where a match page can be paired. The fallback ESPN broadcast list is mainly US-focused. The page format may change, and channel matches have not yet been measured against the real playlist. A web listing identifies a broadcaster, not proof that a particular playlist stream is currently carrying the game. LiveSoccerTV permits copying its content for personal use with source acknowledgement; assess reuse terms before distributing this integration beyond personal use.
-- Recording accepts direct MPEG-TS only. HLS segment capture, EPG, scheduling, time shift, VOD grouping, and signed releases remain future work in the plan.
+- Recording accepts direct MPEG-TS only. HLS segment capture, scheduled recording, local time shift, VOD grouping, and signed releases remain future work in the plan.
 - Buffering controls can absorb short interruptions or reconnect a stalled session; they cannot repair a persistently slow or unavailable provider stream. Stable mode requests a larger buffer but does not guarantee that a live source can fill it; it may increase live delay and memory use.
 - A recording is segmented about every 30 seconds at a TS program association table packet. Segment playback and USB write behavior require testing on the target Xiaomi firmware and drive.
 - Recordings interrupted by process death are marked partial on next launch. No automatic restart occurs.

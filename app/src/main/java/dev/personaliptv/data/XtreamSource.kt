@@ -37,6 +37,8 @@ object XtreamSource {
         }
 
         fun streamUrl(id: String): String = "$server/live/${Uri.encode(username)}/${Uri.encode(password)}/$id.$output"
+
+        fun xmltvUrl(): String = "$server/xmltv.php?username=${Uri.encode(username)}&password=${Uri.encode(password)}"
     }
 
     fun fromM3uUrl(source: String): Login? = runCatching {
