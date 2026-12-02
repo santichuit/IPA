@@ -3,6 +3,8 @@ package dev.personaliptv.data
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -12,19 +14,27 @@ import java.util.concurrent.TimeUnit
 internal class InternationalTvClient {
     internal data class ScheduledMatch(val path: String, val home: String, val away: String, val kickoff: Long?)
     private data class CachedPage(val fetchedAt: Long, val broadcasts: List<MatchBroadcast>)
-    private var schedule: Pair<Long, List<ScheduledMatch>>? = null
+    private val schedules = mutableMapOf<String, Pair<Long, List<ScheduledMatch>>>()
     private val pages = ConcurrentHashMap<String, CachedPage>()
 
     fun enrich(matches: List<LiveMatch>): Pair<List<LiveMatch>, String> {
         if (matches.isEmpty()) return matches to ""
         val now = System.currentTimeMillis()
-        val listings = try {
-            schedule?.takeIf { now - it.first < 10 * 60_000L }?.second
-                ?: parseSchedule(request("https://www.livesoccertv.com/schedules/")).also { schedule = now to it }
-        } catch (_: Exception) {
+        var anyScheduleLoaded = false
+        fun listing(path: String): List<ScheduledMatch> = runCatching {
+            schedules[path]?.takeIf { now - it.first in 0 until 10 * 60_000L }?.second
+                ?: parseSchedule(request("https://www.livesoccertv.com$path")).also { schedules[path] = now to it }
+        }.onSuccess { if (it.isNotEmpty()) anyScheduleLoaded = true }.getOrDefault(emptyList())
+        schedules.entries.removeAll { now - it.value.first !in 0 until 10 * 60_000L }
+        val matchedUrls = matches.mapNotNull { match ->
+            val date = match.kickoff?.let { Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate() }
+            val dated = date?.let { findPage(match, listing("/schedules/$it/")) }
+            val path = dated ?: findPage(match, listing("/schedules/"))
+            path?.let { match.id to it }
+        }
+        if (!anyScheduleLoaded) {
             return matches to "International TV listings unavailable; showing ESPN listings"
         }
-        val matchedUrls = matches.mapNotNull { match -> findPage(match, listings)?.let { match.id to it } }
         val urls = matchedUrls.take(20).toMap()
         if (urls.isEmpty()) return matches to "No matching International TV page found"
         // Restrict parallelism and reuse pages: opening Sports every five minutes must not refetch them.
@@ -57,11 +67,14 @@ internal class InternationalTvClient {
     }
 
     internal fun findPage(match: LiveMatch, listings: List<ScheduledMatch>): String? {
-        return listings.firstOrNull { candidate ->
+        return listings.asSequence().filter { candidate ->
             val teamsMatch = (sameTeam(match.home, candidate.home) && sameTeam(match.away, candidate.away)) ||
                 (sameTeam(match.home, candidate.away) && sameTeam(match.away, candidate.home))
             teamsMatch && (candidate.kickoff == null || match.kickoff == null ||
                 kotlin.math.abs(candidate.kickoff - match.kickoff) <= 3 * 60 * 60_000L)
+        }.minByOrNull {
+            if (it.kickoff != null && match.kickoff != null) kotlin.math.abs(it.kickoff - match.kickoff)
+            else Long.MAX_VALUE
         }?.path
     }
 
@@ -76,9 +89,18 @@ internal class InternationalTvClient {
             "paris saint germain", "paris sg", "psg" -> "paris saint germain"
             "borussia monchengladbach", "borussia m gladbach" -> "borussia monchengladbach"
             "fc cologne", "1 fc koln", "fc koln", "koln" -> "koln"
-            else -> key
+            else -> {
+                val tokens = key.split(' ').toMutableList()
+                if (tokens.size > 2 && tokens[0] == "1" && tokens[1] == "fc") tokens.removeAt(0)
+                if (tokens.size > 1 && tokens.first() in clubPrefixes) tokens.removeAt(0)
+                if (tokens.size > 1 && tokens.last() in clubSuffixes) tokens.removeAt(tokens.lastIndex)
+                tokens.joinToString(" ")
+            }
         }
     }
+
+    private val clubPrefixes = setOf("fc", "sc", "afc", "cf", "vfl", "vfb")
+    private val clubSuffixes = setOf("fc", "sc", "afc", "cf")
 
     internal fun parseSchedule(html: String): List<ScheduledMatch> {
         val rows = Regex("<tr\\b[^>]*\\bdata-timer=[\"'][^\"']*[\"'][^>]*>.*?</tr>", RegexOption.DOT_MATCHES_ALL)

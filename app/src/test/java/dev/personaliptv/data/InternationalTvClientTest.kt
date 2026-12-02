@@ -7,6 +7,23 @@ import org.junit.Test
 class InternationalTvClientTest {
     private val client = InternationalTvClient()
 
+    @Test fun pairsGermanCupFixturesWhenSourcesDisagreeOnClubPrefixes() {
+        val cup = SportsCatalog.find("DFB Pokal")!!
+        val start = 1796230800000L
+        val kaiserslautern = LiveMatch("1", cup, cup.name, "Kaiserslautern", "SC Freiburg",
+            null, null, "Live", null, emptyList(), kickoff = start)
+        val bochum = kaiserslautern.copy(id = "2", home = "VfL Bochum", away = "FC Augsburg")
+        val listings = listOf(
+            InternationalTvClient.ScheduledMatch("/wrong-time", "Freiburg", "1. FC Kaiserslautern", start + 3_600_000),
+            InternationalTvClient.ScheduledMatch("/correct-match", "Freiburg", "1. FC Kaiserslautern", start),
+            InternationalTvClient.ScheduledMatch("/bochum", "Bochum", "Augsburg", start),
+            InternationalTvClient.ScheduledMatch("/junior", "Bochum U21", "Augsburg U21", start)
+        )
+        assertEquals("/correct-match", client.findPage(kaiserslautern, listings))
+        assertEquals("/bochum", client.findPage(bochum, listings))
+        assertNull(client.findPage(bochum, listings.filter { it.path == "/junior" }))
+    }
+
     @Test fun pairsFixtureWithScheduleByBothTeamsAndKickoff() {
         val schedule = client.parseSchedule("""
             <tr id="5831395" class="matchrow" data-timer="51">

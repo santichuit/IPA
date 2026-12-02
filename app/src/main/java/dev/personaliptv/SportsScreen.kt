@@ -166,11 +166,23 @@ fun SportsScreen(
     var mappingQuery by remember { mutableStateOf("") }
     var allCountries by remember { mutableStateOf(false) }
     var broadcasterPreference by remember(selectedId) { mutableStateOf<Boolean?>(null) }
-    fun stationsFor(game: SportsGame): List<SportsStation> = if (allCountries) game.stations else
-        game.stations.filter { station ->
+    fun stationsFor(game: SportsGame): List<SportsStation> {
+        if (allCountries) return game.stations
+        val regional = game.stations.filter { station ->
             station.channels.isNotEmpty() || SportsNames.country(station.broadcast.country) in
                 setOf("argentina", "israel", "united states")
         }
+        val country = when (game.match.competition.id) {
+            "dfb", "ger" -> "germany"
+            "esp" -> "spain"
+            "coppa", "ita" -> "italy"
+            "eng" -> "united kingdom"
+            else -> null
+        }
+        return (regional + game.stations.filter {
+            country != null && SportsNames.country(it.broadcast.country) == country
+        }).distinct().ifEmpty { game.stations }
+    }
     BackHandler(mappingStation != null) { mappingStation = null }
     if (mappingStation != null) {
         val station = mappingStation!!
@@ -298,8 +310,11 @@ fun SportsScreen(
                         }
                         if (selected != null && !selected.match.broadcastsAvailable)
                             Text("Broadcast lookup unavailable. Refresh to retry.", color = Color(0xFFFFD875))
-                        else if (selected != null && selected.confirmedChannels.isEmpty())
-                            Text("No confirmed channel in your playlist for this match.", color = sportsMuted)
+                        else if (selected != null && confirmed.isEmpty() && selected.match.id != listingLoadingId)
+                            Text(if (selected.match.broadcastSource == "ESPN")
+                                "No playlist match from ESPN. International listings may be unavailable."
+                            else "Broadcasters are listed below. No confirmed playlist channel matched.",
+                                color = sportsMuted)
                     }
                     if (selected != null) {
                         items(confirmed, key = { "confirmed:${it.channel.id}" }) { matched ->
@@ -326,7 +341,7 @@ fun SportsScreen(
                                 SportsTile(modifier = Modifier.fillMaxWidth().height(38.dp),
                                     onClick = { allCountries = !allCountries }) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Text(if (allCountries) "Show Argentina · Israel · USA + matches"
+                                        Text(if (allCountries) "Show preferred countries + matches"
                                             else "Show all countries", color = Color.White, fontSize = 12.sp)
                                     }
                                 }
@@ -370,8 +385,11 @@ fun SportsScreen(
                         }
                         item(key = "${game.match.id}:status") {
                             if (!game.match.broadcastsAvailable) Text("Broadcast lookup unavailable", color = Color(0xFFFFD875))
-                            else if (game.confirmedChannels.isEmpty())
-                                Text("No confirmed channel in your playlist for this match.", color = sportsMuted)
+                            else if (confirmed.isEmpty() && game.match.id != listingLoadingId)
+                                Text(if (game.match.broadcastSource == "ESPN")
+                                    "No playlist match from ESPN. International listings may be unavailable."
+                                else "Broadcasters are listed below. No confirmed playlist channel matched.",
+                                    color = sportsMuted)
                         }
                         items(confirmed, key = { "${game.match.id}:confirmed:${it.channel.id}" }) { matched ->
                             ChannelRow(matched, observed[matched.channel.id], onChannel, { onUnmap(matched.broadcast, matched.channel) })
@@ -397,7 +415,7 @@ fun SportsScreen(
                                 SportsTile(modifier = Modifier.fillMaxWidth().height(38.dp),
                                     onClick = { allCountries = !allCountries }) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Text(if (allCountries) "Show Argentina · Israel · USA + matches"
+                                            Text(if (allCountries) "Show preferred countries + matches"
                                             else "Show all countries", color = Color.White, fontSize = 12.sp)
                                     }
                                 }

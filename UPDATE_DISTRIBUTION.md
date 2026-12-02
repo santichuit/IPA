@@ -1,6 +1,6 @@
 # APK updates through GitHub Releases
 
-**Current release:** [Personal IPTV v0.13.14](https://github.com/santichuit/IPA/releases/tag/v31). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
+**Current release:** [Personal IPTV v0.13.15](https://github.com/santichuit/IPA/releases/tag/v32). The public `latest.json` and APK download without GitHub authentication; the published manifest matches the built APK's size and SHA-256 digest.
 
 The app checks `https://github.com/santichuit/IPA/releases/latest/download/latest.json` when opened and at most once every six hours. The Home screen shows a new version when one is available. Settings can check immediately, download, verify, and open Android's installer.
 
@@ -43,6 +43,8 @@ Version 0.13.12 shows today's football fixtures in the device time zone. Open a 
 Version 0.13.13 adds an XMLTV guide with a timeline on TV and Now/Next on phones. It can discover the XMLTV source from the playlist or Xtream account, and supports a manual URL in Settings. Seekable live streams expose rewind and Go live, and offer Start over when the guide's programme start is still in the live window.
 
 Version 0.13.14 keeps XMLTV discovery on the saved playlist provider, prioritizes its Xtream XMLTV endpoint, and reports guide request errors and matching coverage.
+
+Version 0.13.15 matches football listings across common club prefixes, looks up the fixture’s dated schedule, and shows local broadcaster listings when no playlist channel is matched.
 
 ## Publish
 
