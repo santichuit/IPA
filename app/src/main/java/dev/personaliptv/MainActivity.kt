@@ -266,10 +266,10 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(emptyList())
         refreshLists()
         logEvent("App started")
-        val defaultMode = if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) ViewingMode.TV else ViewingMode.PHONE
+        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val defaultMode = if (isTv) ViewingMode.TV else ViewingMode.PHONE
         viewingMode = ViewingMode.entries.firstOrNull { it.name == prefs.getString("viewing_mode", null) } ?: defaultMode
         setContent {
-            val isTv = viewingMode == ViewingMode.TV
             CompositionLocalProvider(LocalIsTv provides isTv, LocalBufferPreset provides bufferPreset) {
                 if (isTv) TvMaterialTheme { AppScreen() }
                 else MobileMaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65D6D1))) { AppScreen() }
@@ -878,7 +878,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SettingsScreen() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsCard("Viewing mode") {
+            SettingsCard("When you leave the app") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ViewingMode.entries.forEach { mode ->
                         Button(onClick = {
