@@ -20,11 +20,19 @@ object PlaylistSource {
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 20_000
                 connection.instanceFollowRedirects = true
-                if (connection.responseCode !in 200..299) {
+                connection.useCaches = false
+                try {
+                    val status = connection.responseCode
+                    require(status in 200..299) { "Playlist download failed (HTTP $status)" }
+                    object : java.io.FilterInputStream(connection.inputStream) {
+                        override fun close() {
+                            try { super.close() } finally { connection.disconnect() }
+                        }
+                    }
+                } catch (failure: Exception) {
                     connection.disconnect()
-                    error("Playlist download failed (HTTP ${connection.responseCode})")
+                    throw failure
                 }
-                connection.inputStream
             }
             else -> error("Select an M3U file or enter an HTTP(S) URL")
         }

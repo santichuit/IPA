@@ -48,6 +48,16 @@ object XtreamSource {
             uri.getQueryParameter("output") ?: "ts").normalized()
     }.getOrNull()
 
+    internal fun hasCatalogIdentity(login: Login, channels: List<Channel>): Boolean {
+        val playlistKey = M3uParser.sha256(login.server)
+        return channels.any { channel ->
+            val streamId = Uri.parse(channel.url).lastPathSegment?.substringBeforeLast('.') ?: return@any false
+            streamId.matches(numericId) && channel.id == catalogId(playlistKey, streamId)
+        }
+    }
+
+    private fun catalogId(playlistKey: String, streamId: String) = M3uParser.sha256("$playlistKey|xtream|$streamId")
+
     fun read(loginInput: Login): List<Channel> {
         val login = loginInput.normalized()
         val auth = fetch(login.apiUrl(), 64 * 1024).use { input ->
@@ -112,7 +122,7 @@ object XtreamSource {
                         val directScheme = runCatching { URI(directSource).scheme?.lowercase() }.getOrNull()
                         val url = if (directScheme == "http" || directScheme == "https") directSource else login.streamUrl(streamId)
                         channels += Channel(
-                            id = M3uParser.sha256("$playlistKey|xtream|$streamId"),
+                            id = catalogId(playlistKey, streamId),
                             name = name, group = categories[categoryId] ?: "Other", tvgId = epgId,
                             logo = icon, url = url, headers = mapOf("User-Agent" to USER_AGENT)
                         )
@@ -133,6 +143,7 @@ object XtreamSource {
         connection.connectTimeout = 10_000
         connection.readTimeout = 30_000
         connection.instanceFollowRedirects = true
+        connection.useCaches = false
         connection.setRequestProperty("User-Agent", USER_AGENT)
         connection.setRequestProperty("Accept", "application/json")
         val status = connection.responseCode

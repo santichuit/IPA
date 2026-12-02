@@ -3,6 +3,7 @@ package dev.personaliptv
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.provider.Settings
@@ -97,11 +98,13 @@ import androidx.tv.material3.Button as TvButton
 import androidx.tv.material3.MaterialTheme as TvMaterialTheme
 import androidx.tv.material3.Text as TvText
 import dev.personaliptv.data.AppDatabase
+import dev.personaliptv.data.CatalogSource
 import dev.personaliptv.data.Channel
 import dev.personaliptv.data.FavoriteNavigator
 import dev.personaliptv.data.LiveMatch
 import dev.personaliptv.data.MatchBroadcast
-import dev.personaliptv.data.PlaylistSource
+import dev.personaliptv.data.PlaylistCatalog
+import dev.personaliptv.data.PlaylistRefreshJob
 import dev.personaliptv.data.Recording
 import dev.personaliptv.data.SportsClient
 import dev.personaliptv.data.SportsGame
@@ -218,6 +221,16 @@ class MainActivity : ComponentActivity() {
     private var secondPlayer: ExoPlayer? = null
     private var pendingRecord: Channel? = null
     private var playbackSessionId = UUID.randomUUID().toString()
+    private var listGeneration = 0
+    private var lastPlaylistRefresh by mutableStateOf(0L)
+    private var lastPlaylistFailure by mutableStateOf(0L)
+    private var savedRemotePlaylist by mutableStateOf(false)
+    private val playlistChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == PlaylistCatalog.LAST_SUCCESS || key == PlaylistCatalog.LAST_FAILURE) {
+            updatePlaylistStatus()
+            if (key == PlaylistCatalog.LAST_SUCCESS) refreshLists()
+        }
+    }
 
     private val pickPlaylist = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -281,13 +294,21 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::db.isInitialized) refreshLists()
+        updatePlaylistStatus()
+        PlaylistRefreshJob.schedule(this)
         if (::db.isInitialized && System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6 * 60 * 60 * 1000L)
             checkForUpdates(silent = true)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        prefs.registerOnSharedPreferenceChangeListener(playlistChanges)
     }
 
     override fun onStop() {
         // A visible picture-in-picture activity remains started even after it loses focus.
         stopViewing()
+        prefs.unregisterOnSharedPreferenceChangeListener(playlistChanges)
         super.onStop()
     }
 
@@ -461,14 +482,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun updatePlaylistStatus() {
+        lastPlaylistRefresh = prefs.getLong(PlaylistCatalog.LAST_SUCCESS, 0)
+        lastPlaylistFailure = prefs.getLong(PlaylistCatalog.LAST_FAILURE, 0)
+        savedRemotePlaylist = PlaylistCatalog.isRemote(PlaylistCatalog.savedSource(prefs))
+    }
+
     private fun refreshLists() {
+        val generation = ++listGeneration
         Thread {
             val loadedChannels = db.channels()
             val loadedRecordings = db.recordings()
             runOnUiThread {
-                channels = loadedChannels
+                if (generation != listGeneration || isDestroyed) return@runOnUiThread
+                if (channels != loadedChannels) {
+                    channels = loadedChannels
+                    rematchCurrentSports()
+                }
                 recordings = loadedRecordings
                 if (loadedChannels.isEmpty() && screen == "Home") screen = "Login"
+            }
+        }.start()
+    }
+
+    private fun rematchCurrentSports() {
+        val matches = sportsMatches
+        if (matches.isEmpty()) return
+        val catalog = channels
+        val aliases = sportsAliases
+        Thread {
+            val games = SportsMatcher.resolve(matches, catalog, aliases)
+            runOnUiThread {
+                if (sportsMatches === matches && channels === catalog && sportsAliases === aliases) sportsGames = games
             }
         }.start()
     }
@@ -495,6 +540,7 @@ class MainActivity : ComponentActivity() {
                     sportsGames = games
                     sportsWarning = feed.warning
                     sportsFetchedAt = System.currentTimeMillis()
+                    if (channels !== channelSnapshot) rematchCurrentSports()
                     if (games.none { game -> game.match.id == sportsSelectedId }) sportsSelectedId = null
                     sportsSelectedId?.let(::loadSportsListings)
                 }.onFailure {
@@ -551,61 +597,40 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun importPlaylist(source: String) {
-        if (loading) return
-        loading = true
-        message = "Importing playlist…"
-        Thread {
-            val result = runCatching {
-                val channels = runCatching { PlaylistSource.read(this, source).also { require(it.isNotEmpty()) { "Playlist has no supported channels" } } }.getOrElse { cause ->
-                    val login = XtreamSource.fromM3uUrl(source) ?: throw cause
-                    XtreamSource.read(login)
-                }
-                require(channels.isNotEmpty()) { "Provider returned no live channels" }
-                db.replaceChannels(channels)
-                channels
-            }
-            runOnUiThread {
-                loading = false
-                result.onSuccess {
-                    prefs.edit().putString("playlist", source)
-                        .putString("profile_name", playlistName.ifBlank { "My Playlist" }).apply()
-                    sourceInput = source
-                    message = "Imported ${it.size} channels"
-                    refreshLists()
-                    screen = "Live TV"
-                }.onFailure { message = if (it is java.io.IOException) "Playlist download or read failed" else it.message?.replace(Regex("https?://\\S+"), "[source]") ?: "Playlist import failed" }
-            }
-        }.start()
-    }
+    private fun importPlaylist(source: String) = importCatalog(CatalogSource.Playlist(source))
 
     private fun importXtream() {
         if (loading) return
         val login = runCatching { XtreamSource.Login(xtreamServer, xtreamUsername, xtreamPassword).normalized() }
             .getOrElse { message = it.message ?: "Invalid server or login"; return }
+        importCatalog(CatalogSource.Server(login))
+    }
+
+    private fun importCatalog(source: CatalogSource) {
+        if (loading) return
         loading = true
         message = "Importing live channels…"
+        val name = playlistName.ifBlank { "My Playlist" }
         Thread {
-            val result = runCatching { XtreamSource.read(login).also {
-                require(it.isNotEmpty()) { "Provider returned no live channels" }
-                db.replaceChannels(it)
-            } }
+            val result = runCatching { PlaylistCatalog.importSource(applicationContext, db, source, name) }
+            if (result.isSuccess) PlaylistRefreshJob.schedule(applicationContext)
             runOnUiThread {
                 loading = false
                 result.onSuccess {
-                    prefs.edit().putString("xtream_server", login.server)
-                        .putString("xtream_username", login.username)
-                        .putString("xtream_password", login.password)
-                        .putString("profile_name", playlistName.ifBlank { "My Playlist" })
-                        .remove("playlist").apply()
-                    sourceInput = ""
-                    xtreamServer = login.server
-                    message = "Imported ${it.size} live channels"
+                    when (source) {
+                        is CatalogSource.Playlist -> sourceInput = source.address
+                        is CatalogSource.Server -> {
+                            sourceInput = ""
+                            xtreamServer = source.login.server
+                        }
+                    }
+                    updatePlaylistStatus()
+                    message = "Imported $it live channels"
                     refreshLists()
                     screen = "Live TV"
                 }.onFailure {
-                    message = if (it is java.io.IOException) "Provider download failed"
-                        else it.message?.replace(Regex("https?://\\S+"), "[source]") ?: "Xtream import failed"
+                    message = if (it is java.io.IOException) "Source download or read failed"
+                        else it.message?.replace(Regex("https?://\\S+"), "[source]") ?: "Playlist import failed"
                 }
             }
         }.start()
@@ -941,6 +966,14 @@ class MainActivity : ComponentActivity() {
                     color = Color.LightGray)
             }
             SettingsCard("Playlist") {
+            if (savedRemotePlaylist) {
+                Text("The saved source refreshes daily when Android can reach the network.", color = Color.LightGray)
+                if (lastPlaylistRefresh > 0) Text(
+                    "Last refreshed ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(lastPlaylistRefresh))}",
+                    color = Color.LightGray)
+                if (lastPlaylistFailure > lastPlaylistRefresh)
+                    Text("The last automatic refresh failed. Your saved channels are still available.", color = Color(0xFFFFD166))
+            }
             Input(sourceInput, { sourceInput = it }, "https://…/playlist.m3u", Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1258,7 +1291,7 @@ class MainActivity : ComponentActivity() {
                                     Text("Target ${fixed.minMs / 1000}–${fixed.maxMs / 1000}s · start ${fixed.startMs / 1000}s · resume ${fixed.rebufferMs / 1000}s",
                                         color = Color.LightGray, fontSize = 12.sp)
                                 }
-                                Text("Incoming $incomingKbps kb/s · last byte ${snapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"}", color = Color.White, fontSize = 12.sp)
+                                Text("Incoming avg (~10s): $incomingKbps kb/s · last byte ${snapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"}", color = Color.White, fontSize = 12.sp)
                                 Text("${snapshot?.source?.name ?: "UNKNOWN"} · ${snapshot?.transport?.name ?: "UNKNOWN"} · internet ${if (snapshot?.validated == true) "yes" else "no"} · load ${snapshot?.loadFailure?.name ?: "NONE"} · dropped ${snapshot?.droppedFrames ?: 0}", color = Color.LightGray, fontSize = 12.sp)
                                 if (retryAttempt > 0) Text("Reconnect attempts: $retryAttempt/5", color = Color.LightGray, fontSize = 12.sp)
                             }
@@ -1344,7 +1377,7 @@ class MainActivity : ComponentActivity() {
                     Button(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide diagnostics" else "Live diagnostics") }
                     Button(onClick = reconnect) { Text("Reconnect") }
                 }
-                if (showDiagnostics) Text("$playbackState · buffer ${bufferedSeconds}s · incoming $incomingKbps kb/s · last byte ${healthSnapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"} · load ${healthSnapshot?.loadFailure?.name ?: "NONE"} · stalls $bufferEvents · last stall ${lastBufferSeconds}s", color = Color(0xFF6DE0D8))
+                if (showDiagnostics) Text("$playbackState · buffer ${bufferedSeconds}s · incoming avg (~10s) $incomingKbps kb/s · last byte ${healthSnapshot?.byteAgeSeconds?.let { "${it}s" } ?: "unknown"} · load ${healthSnapshot?.loadFailure?.name ?: "NONE"} · stalls $bufferEvents · last stall ${lastBufferSeconds}s", color = Color(0xFF6DE0D8))
                 if (playbackError.isNotBlank()) Text("Playback error: $playbackError", color = Color(0xFFFFD166))
             }
             if (channel != null && choosingSecondChannel && !floating) {
