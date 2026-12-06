@@ -308,6 +308,18 @@
         hide: function () { visible = false; clearInterval(heroTimer); TV.meta.clearQueue(); document.body.classList.remove("in-rows"); },
         enter: function () { paint(true); },
         blur: function () { if (featured.length) zone = -1; paint(false); },
+        tap: function (target) {
+            if (heroNav) {
+                var h = heroNav.tiles.findIndex(function (c) { return c.contains(target); });
+                if (h >= 0) { zone = -1; paint(true); heroNav.focus(h); heroNav.ok(); return true; }
+            }
+            for (var z = 0; z < strips.length; z++) {
+                var s = strips[z], i = s.cards.findIndex(function (c) { return c.contains(target); });
+                if (i < 0) continue;
+                zone = z; paint(true); s.focus(i); view.ok(); return true;
+            }
+            return false;
+        },
         key: function (code) {
             var K = TV.KEY;
             if (!D.sources().length || !D.catalog()) { if (code === K.UP) return false; return heroNav ? (heroNav.key(code), true) : false; }

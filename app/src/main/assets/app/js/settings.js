@@ -203,9 +203,10 @@
                 TV.menu(T("Alexa Skill"), items);
             } });
         rows.push({ section: T("Updates") });
-        rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { global.APLAndroid.ipaOpenSettings(); } });
+        rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () {
+            global.APLAndroid.ipaCheckForUpdates();
+        } });
         rows.push({ section: T("About") });
-        rows.push({ label: "Personal IPTV settings", acc: "chevron", run: function () { global.APLAndroid.ipaOpenSettings(); } });
         if (TV.ipaDvr) rows.push({ label: T("Recordings"), acc: "chevron", run: TV.ipaDvr.library });
         rows.push({ label: T("Refresh All Playlists"), icon: "refresh", run: function () { refreshAll(); } });
         if (TV.DONATE) rows.push({ label: T("Support APL TV"), acc: "chevron", icon: "star",
@@ -1021,6 +1022,12 @@
         hide: function () { visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); },
         enter: function () { if (nav) nav.refocus(); },
         blur: function () { if (nav) nav.blur(); },
+        tap: function (target) {
+            if (!nav) return false;
+            var i = nav.tiles.findIndex(function (c) { return c.contains(target); });
+            if (i < 0) return false;
+            nav.focus(i); nav.ok(); return true;
+        },
         key: function (code) {
             if (!nav) return false;
             var K = TV.KEY;

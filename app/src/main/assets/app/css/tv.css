@@ -95,6 +95,7 @@ body.is-preview { cursor: default; }
 
 /* ===================== TOP BAR: tabs + clock ===================== */
 .top { position: fixed; left: 0; right: 0; top: 0; height: 140px; z-index: 20; pointer-events: none; transition: opacity 260ms ease, transform 300ms var(--ease); }
+.tabs, .tab { pointer-events: auto; }
 .top.is-hidden { opacity: 0; transform: translateY(-30px); }
 .tabs { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 6px; border-radius: 40px; white-space: nowrap; }
 .tab { position: relative; height: 60px; padding: 0 30px; border-radius: 30px; display: flex; align-items: center; gap: 10px; font-size: 27px; font-weight: 600; color: rgba(255,255,255,0.78); transition: transform 220ms var(--spring), background 160ms ease, color 160ms ease; }
@@ -376,6 +377,7 @@ body.is-preview { cursor: default; }
 /* ===================== PLAYER OSD ===================== */
 .osd { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; display: none; pointer-events: none; }
 .osd.is-on { display: block; }
+.osd.is-on { pointer-events: auto; }
 .osd__shade { position: absolute; left: 0; right: 0; bottom: 0; height: 520px; background: linear-gradient(180deg, transparent, rgba(0,0,0,0.75)); opacity: 0; transition: opacity 260ms ease; }
 .osd.is-shown .osd__shade { opacity: 1; }
 .osd__bar { position: absolute; left: 60px; right: 60px; bottom: 50px; min-height: 190px; border-radius: 40px; padding: 30px 40px; display: flex; align-items: center; gap: 34px;
@@ -413,6 +415,7 @@ body.is-preview { cursor: default; }
 .osd__list { position: absolute; left: 40px; top: 40px; bottom: 40px; width: 720px; border-radius: 40px; padding: 26px 22px; overflow: hidden; opacity: 0; transform: translateX(-40px);
     transition: opacity 220ms ease, transform 300ms var(--ease); pointer-events: none; }
 .osd.has-list .osd__list { opacity: 1; transform: none; }
+.osd.has-list .osd__list { pointer-events: auto; }
 .osd__listhead { height: 56px; padding: 0 18px; font-size: 26px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
 .osd__listhead small { font-size: 21px; font-weight: 500; color: var(--faint); }
 .osd__listclip { position: absolute; left: 22px; right: 22px; top: 92px; bottom: 26px; overflow: hidden; }

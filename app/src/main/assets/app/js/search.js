@@ -143,6 +143,15 @@
         hide: function () { visible = false; TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
         enter: function () { zone = "field"; paint(); },
         blur: function () { paint(); },
+        tap: function (target) {
+            if (field && field.contains(target)) { zone = "field"; paint(); view.ok(); return true; }
+            for (var z = 0; z < strips.length; z++) {
+                var s = strips[z], i = s.cards.findIndex(function (c) { return c.contains(target); });
+                if (i < 0) continue;
+                zone = z; paint(); s.focus(i); view.ok(); return true;
+            }
+            return false;
+        },
         key: function (code) {
             var K = TV.KEY;
             if (code >= 65 && code <= 90) { type(String.fromCharCode(code + 32)); return true; }          // a real keyboard (PC, Bluetooth)

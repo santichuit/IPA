@@ -590,6 +590,22 @@
     }
 
     var screen = {
+        tap: function (target) {
+            if (!root || !root.contains(target)) return false;
+            if (btnNav) {
+                var b = btnNav.tiles.findIndex(function (c) { return c.contains(target); });
+                if (b >= 0) { zone = "btns"; paint(); btnNav.focus(b); btnNav.ok(); return true; }
+            }
+            var season = seasonEls.findIndex(function (c) { return c.contains(target); });
+            if (season >= 0) { seasonIndex = season; zone = "seasons"; paint(); return true; }
+            for (var z = 0; z < zones.length; z++) {
+                var s = stripOf(zones[z]);
+                if (!s || !s.cards) continue;
+                var i = s.cards.findIndex(function (c) { return c.contains(target); });
+                if (i >= 0) { zone = zones[z]; paint(); s.focus(i); screen.ok(); return true; }
+            }
+            return false;
+        },
         key: function (code) {
             var K = TV.KEY, zi = zones.indexOf(zone);
             if (TV.isBack(code)) { if (zone !== "btns") { zone = "btns"; paint(); return; } close(); return; }

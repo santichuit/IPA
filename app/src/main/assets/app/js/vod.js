@@ -213,6 +213,15 @@
                 zone = "chips"; TV.sound.tick(); grid.setActive(false); paintChips(); return true;
             },
             blur: function () { grid.setActive(false); paintChips(); },
+            tap: function (target) {
+                var chip = chipEls.findIndex(function (c) { return c.contains(target); });
+                if (chip >= 0) { zone = "chips"; chipIndex = chip; grid.setActive(false); paintChips(); view.ok(); return true; }
+                for (var k in grid.cards) {
+                    if (!grid.cards[k].contains(target)) continue;
+                    zone = "grid"; grid.setActive(true); grid.focus(+k); paintChips(); view.ok(); return true;
+                }
+                return false;
+            },
             key: function (code) {
                 var K = TV.KEY;
                 if (zone === "chips") {

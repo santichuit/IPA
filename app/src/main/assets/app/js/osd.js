@@ -1381,6 +1381,47 @@
     }
 
     var screen = {
+        tap: function (target, event) {
+            if (!root || !root.contains(target)) return false;
+            if (pop) {
+                var item = target.closest && target.closest(".osd__popitem");
+                if (item && popEl.contains(item)) { pop.index = +item.getAttribute("data-i"); popOk(); }
+                else if (!popEl.contains(target)) closePop();
+                return true;
+            }
+            if (mode === "live") {
+                if (root.classList.contains("has-list")) {
+                    for (var k in vlist.rows) {
+                        if (vlist.rows[k].contains(target)) { vlist.focus(+k); screen.ok(); return true; }
+                    }
+                    if (!list.contains(target)) closeList();
+                    return true;
+                }
+                var icons = bar.querySelectorAll(".osd__liveicons .pv__btn");
+                for (var i = 0; i < icons.length; i++) {
+                    if (icons[i].contains(target)) { zone = "icons"; iconIndex = i; screen.ok(); show(0); return true; }
+                }
+                if (root.classList.contains("is-shown") && bar.contains(target)) { zone = "live"; screen.ok(); return true; }
+                show(0); return true;
+            }
+            if (vb) {
+                for (var j = 0; j < vb.icons.length; j++) {
+                    if (vb.icons[j].contains(target)) { zone = "icons"; iconIndex = j; screen.ok(); show(0); return true; }
+                }
+                for (var t = 0; t < vb.tabs.length; t++) {
+                    if (vb.tabs[t].contains(target)) { zone = "tabs"; tabIndex = t; screen.ok(); show(0); return true; }
+                }
+                if (vb.seek && vb.seek.contains(target)) {
+                    var rect = vb.seek.querySelector(".bar").getBoundingClientRect();
+                    var x = event.clientX;
+                    if (typeof x === "number" && TV.player.duration()) {
+                        TV.player.seekTo(TV.clamp((x - rect.left) / rect.width, 0, 1) * TV.player.duration());
+                        drawVod(); show(0); return true;
+                    }
+                }
+            }
+            show(0); return true;
+        },
         key: function (code) {
             if (pop) { popKey(code); return; }
             if (mode === "live") liveKey(code); else vodKey(code);

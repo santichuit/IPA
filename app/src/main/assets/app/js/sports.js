@@ -2384,6 +2384,18 @@
         }));
     }
     var sheetScreen = {
+        tap: function (target) {
+            if (!sheet.el || !sheet.el.contains(target)) return false;
+            var i = sheet.nav ? sheet.nav.tiles.findIndex(function (c) { return c.contains(target); }) : -1;
+            if (i >= 0) { sheet.zone = "btns"; sheet.paint(); sheet.nav.focus(i); sheet.nav.ok(); return true; }
+            i = sheet.tabNav ? sheet.tabNav.tiles.findIndex(function (c) { return c.contains(target); }) : -1;
+            if (i >= 0) { sheet.zone = "tabs"; sheet.tabNav.focus(i); showTab(i); return true; }
+            if (sheet.strip && sheet.strip.cards) {
+                i = sheet.strip.cards.findIndex(function (c) { return c.contains(target); });
+                if (i >= 0) { sheet.zone = "body"; sheet.strip.focus(i); sheetScreen.ok(); return true; }
+            }
+            return false;
+        },
         key: function (code) {
             var K = TV.KEY, z = sheet.zone, b = sheet.body, hasBtns = sheet.nav.tiles.length > 0, hasTabs = sheet.tabNav.tiles.length > 0;
             if (TV.isBack(code)) { if (z === "body" && hasTabs) { sheet.zone = "tabs"; TV.sound.tick(); sheet.paint(); return; } closeMatch(); return; }
@@ -2854,6 +2866,12 @@
         setup.list.style.transform = "translateY(" + (-y) + "px)";
     }
     var setupScreen = {
+        tap: function (target) {
+            if (!setup.nav || !setup.el || !setup.el.contains(target)) return false;
+            var i = setup.nav.tiles.findIndex(function (c) { return c.contains(target); });
+            if (i < 0) return false;
+            setup.nav.focus(i); setup.nav.ok(); return true;
+        },
         key: function (code) {
             if (TV.isBack(code)) {
                 // from the list, Back first goes to Continue (Done); pressed again there, it goes back as before
@@ -3018,6 +3036,23 @@
             if (!fav()) openSetup();                     // the first time: your favourites
         },
         blur: function () { zone = -1; paint(false); },
+        tap: function (target) {
+            if (chipNav) {
+                var b = chipNav.tiles.findIndex(function (c) { return c.contains(target); });
+                if (b >= 0) { zone = -1; paint(true); chipNav.focus(b); chipNav.ok(); return true; }
+            }
+            for (var z = 0; z < strips.length; z++) {
+                var s = strips[z];
+                if (s.isHero && s.nav) {
+                    var h = s.nav.tiles.findIndex(function (c) { return c.contains(target); });
+                    if (h >= 0) { zone = z; paint(true); s.nav.focus(h); s.nav.ok(); return true; }
+                } else if (s.cards) {
+                    var i = s.cards.findIndex(function (c) { return c.contains(target); });
+                    if (i >= 0) { zone = z; paint(true); s.focus(i); view.ok(); return true; }
+                }
+            }
+            return false;
+        },
         key: function (code) {
             var K = TV.KEY;
             if (code === K.UP) { if (zone === -1) return false; zone--; TV.sound.tick(); paint(true); return true; }

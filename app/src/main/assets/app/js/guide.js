@@ -183,6 +183,17 @@
         },
         enter: function () { zone = "grid"; markFocus(); schedulePreview(); },
         blur: function () { markFocus(); },
+        tap: function (target) {
+            if (catBtn && catBtn.contains(target)) { zone = "cat"; markFocus(); view.ok(); return true; }
+            for (var k in cells) {
+                for (var i = 0; i < cells[k].length; i++) {
+                    var c = cells[k][i];
+                    if (!c.contains(target)) continue;
+                    row = +k; zone = "grid"; focusTime = c._p[0]; markFocus(); view.ok(); return true;
+                }
+            }
+            return false;
+        },
         key: function (code) {
             var K = TV.KEY;
             if (zone === "cat") {

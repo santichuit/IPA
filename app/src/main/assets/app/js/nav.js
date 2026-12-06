@@ -293,7 +293,9 @@
     // Mouse (PC preview): click = focus + OK on a Nav's tile
     global.addEventListener("click", function (e) {
         var s = top();
-        if (!s || !s.tiles) return;
+        if (!s) return;
+        if (s.tap && s.tap(e.target, e) === true) return;
+        if (!s.tiles) return;
         for (var el = e.target; el && el !== document; el = el.parentNode) {
             var i = s.tiles.indexOf(el);
             if (i !== -1) { s.focus(i); s.ok(); return; }

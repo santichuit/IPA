@@ -146,6 +146,37 @@
         refreshView: function () { if (current && TV.topNav() === screen) { var v = viewOf(current); if (v.show) v.show(); if (focusOn === "view") v.enter(); else v.blur(); paintTabs(); } }
     };
 
+    // The TV remote uses screen.key/ok; touch devices need a direct route into each view.
+    var touchStart = null, lastSwipe = 0;
+    global.addEventListener("touchstart", function (e) {
+        if (e.touches.length === 1) touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }, { passive: true });
+    global.addEventListener("touchend", function (e) {
+        if (!touchStart || !e.changedTouches.length || TV.topNav() !== screen) return;
+        var dx = e.changedTouches[0].clientX - touchStart.x, dy = e.changedTouches[0].clientY - touchStart.y;
+        touchStart = null;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 45) return;
+        lastSwipe = Date.now();
+        if (focusOn !== "view") toView();
+        var horizontal = Math.abs(dx) > Math.abs(dy), delta = horizontal ? dx : dy;
+        var code = horizontal ? (delta < 0 ? TV.KEY.RIGHT : TV.KEY.LEFT) : (delta < 0 ? TV.KEY.DOWN : TV.KEY.UP);
+        var steps = Math.min(4, Math.max(1, Math.round(Math.abs(delta) / 140)));
+        for (var n = 0; n < steps; n++) screen.key(code);
+        e.preventDefault();
+    }, { passive: false });
+    global.addEventListener("click", function (e) {
+        if (Date.now() - lastSwipe < 350) return;
+        if (TV.topNav() !== screen) return; // dialogs and menus own their taps
+        var tab = e.target.closest && e.target.closest(".tab");
+        if (tab && TV.$("tabs").contains(tab)) {
+            var i = tabEls.indexOf(tab);
+            if (i >= 0) { clearTimeout(switchTimer); go(TABS[i].id, true); }
+            return;
+        }
+        var v = viewOf(current);
+        if (v && v.tap) { if (focusOn !== "view") toView(); v.tap(e.target); }
+    }, false);
+
     /* ---------- opened by another app (APL Launcher's Top Shelf…) ---------- */
     /* LG (webOS): the same requests come as launch parameters, once ({"channel": "…"}, {"search": "…"}) */
     var webosSeen = "";

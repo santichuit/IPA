@@ -445,6 +445,15 @@
         },
         enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current()); },
         blur: function () { cards.setActive(false); paintChips(); },
+        tap: function (target) {
+            var chip = chipEls.findIndex(function (c) { return c.contains(target); });
+            if (chip >= 0) { zone = "chips"; catIndex = chip; cards.setActive(false); paintChips(); view.ok(); return true; }
+            for (var k in cards.cards) {
+                if (!cards.cards[k].contains(target)) continue;
+                zone = "cards"; cards.setActive(true); cards.focus(+k); paintChips(); view.ok(); return true;
+            }
+            return false;
+        },
         key: function (code) {
             var K = TV.KEY, d = TV.digit(code);
             if (d >= 0) { TV.osd.number(d, function (num) { var ch = findNumber(num); if (ch) { select(ch.id); fullScreen(ch); } else TV.toast(T("No channel {n}", { n: num })); }); return true; }
