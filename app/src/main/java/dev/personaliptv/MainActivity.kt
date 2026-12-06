@@ -275,6 +275,8 @@ class MainActivity : ComponentActivity() {
         else message = "Notification permission is required to show recording status"
     }
 
+    private val footballOnly get() = intent.getBooleanExtra("open_football", false)
+    private var aplFootballChannels = emptyList<Channel>()
     private val updatesOnly get() = intent.getBooleanExtra("open_updates", false)
     private val settingsOnly get() = intent.getBooleanExtra("open_settings", false)
 
@@ -288,7 +290,10 @@ class MainActivity : ComponentActivity() {
         }
         val isTv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
         if (settingsOnly || updatesOnly) screen = "Settings"
-        if (intent.getBooleanExtra("open_football", false)) screen = "Sports"
+        if (footballOnly) {
+            screen = "Sports"
+            aplFootballChannels = AplCatalogMigration.takeFootballChannels()
+        }
         db = AppDatabase(this)
         if (RecordingRuntime.channelId == null) db.reconcile()
         sourceInput = prefs.getString("playlist", "").orEmpty()
@@ -544,7 +549,9 @@ class MainActivity : ComponentActivity() {
     private fun refreshLists() {
         val generation = ++listGeneration
         Thread {
-            val loadedChannels = db.channels()
+            val savedChannels = db.channels()
+            val loadedChannels = if (footballOnly && aplFootballChannels.isNotEmpty())
+                (savedChannels + aplFootballChannels).distinctBy { it.url } else savedChannels
             val loadedRecordings = db.recordings()
             runOnUiThread {
                 if (generation != listGeneration || isDestroyed) return@runOnUiThread
@@ -920,18 +927,27 @@ class MainActivity : ComponentActivity() {
                 fullScreen -> fullScreen = false
                 confirmDelete != null -> confirmDelete = null
                 selectedChannel != null || selectedRecording != null -> stopViewing()
+                footballOnly -> {
+                    stopPreview()
+                    if (screen == "Settings") screen = "Sports" else finish()
+                }
                 else -> { stopPreview(); screen = "Home" }
             }
         }
         val destinations = listOf("Home", "Live TV", "Favorites", "Sports", "Recordings", "Settings")
         val browsing = selectedChannel == null && selectedRecording == null
-        Column(Modifier.fillMaxSize().background(Color(0xFF060B1C))
+        val footballInsets = if (footballOnly && !fullScreen) Modifier.safeDrawingPadding() else Modifier
+        Column(Modifier.fillMaxSize().background(Color(0xFF060B1C)).then(footballInsets)
             .padding(if (fullScreen || selectedChannel != null || screen == "Home" || screen == "Login" || (isTv && browsing && (screen == "Live TV" || screen == "Favorites"))) 0.dp else if (compact) 10.dp else 20.dp)) {
                 if (!fullScreen && selectedChannel == null && (selectedRecording != null ||
-                    screen == "Recordings" || screen == "Settings" || (!isTv && screen != "Home"))) {
+                    screen == "Recordings" || screen == "Settings" || footballOnly || (!isTv && screen != "Home"))) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (isTv && browsing) Button(onClick = { screen = "Home" }) { Text("‹ Home") }
-                        Text(if (browsing) screen else "Now playing", color = Color.White, fontSize = if (compact) 22.sp else 28.sp)
+                        if (footballOnly && browsing) Button(onClick = {
+                            stopPreview()
+                            if (screen == "Settings") screen = "Sports" else finish()
+                        }) { Text(if (screen == "Settings") "‹ Football" else "‹ Sports") }
+                        else if (isTv && browsing) Button(onClick = { screen = "Home" }) { Text("‹ Home") }
+                        Text(if (browsing && footballOnly && screen == "Sports") "Football" else if (browsing) screen else "Now playing", color = Color.White, fontSize = if (compact) 22.sp else 28.sp)
                         Spacer(Modifier.weight(1f))
                         if (activeId != null && !isTv) Button(onClick = { stopRecording() }) { Text("● REC") }
                     }
@@ -988,12 +1004,13 @@ class MainActivity : ComponentActivity() {
                     onUnmap = { broadcast, channel -> updateSportsAlias(broadcast, channel, false) },
                     onExpand = { previewChannel?.let(::openSportsChannel) },
                     onPreviewPlayer = { previewPlayer = it }, onRefresh = { refreshSports(forceListing = true) },
-                    onSettings = { screen = "Settings" }, onHome = { previewChannel = null; screen = "Home" })
+                    onSettings = { screen = "Settings" }, onHome = { stopPreview(); if (footballOnly) finish() else screen = "Home" },
+                    standaloneFootball = footballOnly)
                 screen == "Recordings" -> RecordingList()
                 else -> SettingsScreen()
                 }
                 }
-                if (!floating && !isTv && browsing && !fullScreen && screen != "Login") {
+                if (!footballOnly && !floating && !isTv && browsing && !fullScreen && screen != "Login") {
                     Spacer(Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(destinations) { tab -> Button(onClick = { screen = tab; group = "All"; if (tab == "Recordings") refreshLists(); if (tab == "Sports") { sportsSelectedId = null; previewChannel = null; refreshSports() } }, modifier = Modifier.width(76.dp)) {

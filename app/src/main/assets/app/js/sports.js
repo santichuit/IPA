@@ -1399,7 +1399,7 @@
         if (!d) return;
         TV.sound.select();
         if (d.favs) { openSetup(); return; }
-        if (d.retry) { load(true); return; }
+        if (d.retry) { if (sportId === "soccer" && nativeFootball()) openFootball(); else load(true); return; }
         if (d.chooseSport) { chooseSport(d.chooseSport); drawBar(); return; }
         if (d.cal) { openCal(); return; }
         if (d.sports) { sportsMenu(); return; }
@@ -1414,12 +1414,38 @@
             return { label: x.label + "  ·  " + x.n, check: x.id === sportId, focus: x.id === sportId, run: function () { chooseSport(x.id); } };
         });
         options.push({ label: T("Sports Favorites"), run: openSetup });
-        if (global.APLAndroid && global.APLAndroid.ipaOpenFootballGuide) {
-            options.push({ label: T("International Football Guide"), run: function () { global.APLAndroid.ipaOpenFootballGuide(); } });
-        }
         TV.menu(T("Sports"), options);
     }
-    function chooseSport(id) { if (id === sportId) return; sportId = id; matches = []; mine = []; load(true); drawBar(); }
+    function nativeFootball() {
+        return global.APLAndroid && global.APLAndroid.ipaOpenFootballWithChannels;
+    }
+    var footballOpenedAt = 0;
+    function openFootball() {
+        if (Date.now() - footballOpenedAt < 500) return;
+        footballOpenedAt = Date.now();
+        var catalog = D.catalog();
+        var channels = (catalog ? catalog.live.chans : []).filter(visibleChan).map(function (channel) {
+            var category = D.catOf(channel), url = D.streamUrl(channel);
+            return {
+                name: channel.raw || channel.name, group: category.raw || category.name || "",
+                tvgId: channel.epg || "", logo: channel.logo || "", url: url,
+                userAgent: TV.uaFor(url)
+            };
+        });
+        global.APLAndroid.ipaOpenFootballWithChannels(JSON.stringify(channels));
+    }
+    function chooseSport(id) {
+        if (id === "soccer" && nativeFootball()) {
+            sportId = id;
+            ++loadTok;
+            matches = []; mine = []; loading = false;
+            drawRows(); drawBar();
+            openFootball();
+            return;
+        }
+        if (id === sportId) return;
+        sportId = id; matches = []; mine = []; load(true);
+    }
     function msg(t, spin) {
         msgEl.className = "empty sports__msg" + (spin ? " is-spin" : "");
         if (spin) msgEl.innerHTML = TV.spinner(76); else msgEl.textContent = t;
@@ -1434,6 +1460,14 @@
     function byRank(a, b) { return rank(a) - rank(b) || byTime(a, b); }
     function drawRows() {
         var was = strips[zone], wasKey = was && was.key, wasId = was && was.current() && was.current().id;
+        if (sportId === "soccer" && nativeFootball()) {
+            rowsEl.innerHTML = "";
+            strips = [];
+            msg(T("Select Football to open the international TV listings."));
+            zone = -1;
+            paint();
+            return;
+        }
         var list = shownList();
         var my = mine.filter(ofSport).sort(byRank);
         rowsEl.innerHTML = ""; strips = [];
@@ -1592,7 +1626,7 @@
             }
         }
         SPORTS.forEach(function (sp) {
-            if (selectedSport !== "all" && sp.id !== selectedSport) return;
+            if ((selectedSport !== "all" && sp.id !== selectedSport) || (sp.id === "soccer" && nativeFootball())) return;
             if (sp.all) { ask(sp, null); return; }
             var leagues = sp.leagues.filter(function (lg) {
                 if (selectedSport === "football") return lg[0] === "nfl";
@@ -1636,7 +1670,10 @@
         clearTimeout(timer);
         if (!visible && !sheet.open) return;
         timer = setTimeout(function () {
-            if (dayStart(0) !== today) { today = dayStart(0); matches = []; mine = []; load(true); }
+            if (dayStart(0) !== today) {
+                today = dayStart(0); matches = []; mine = [];
+                if (sportId !== "soccer" || !nativeFootball()) load(true);
+            }
             else refreshLive();
             tick();
         }, 30000);
@@ -3037,6 +3074,7 @@
     };
 
     /* ---------- the tab ---------- */
+    var openDefaultFootball = false;
     var view = {
         show: function () {
             document.body.classList.add("in-sports");
@@ -3044,7 +3082,10 @@
             visible = true;
             TV.bg("");
             if (dayStart(0) !== today) { today = dayStart(0); matches = []; }
-            if (!matches.length) load(true); else { load(false); drawBar(); paint(); }
+            openDefaultFootball = sportId === "soccer" && !!nativeFootball();
+            if (openDefaultFootball) { drawBar(); drawRows(); }
+            else if (!matches.length) load(true);
+            else { load(false); drawBar(); paint(); }
             tick();
             if (TV.epg.loadAll) TV.epg.loadAll();
         },
@@ -3052,6 +3093,10 @@
         enter: function () {
             if (zone >= strips.length) zone = strips.length - 1;
             paint(true);
+            if (openDefaultFootball) {
+                openDefaultFootball = false;
+                openFootball();
+            }
         },
         blur: function () { zone = -1; paint(false); },
         tap: function (target) {

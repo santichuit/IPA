@@ -396,7 +396,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void ipaCheckForUpdates() {
             openIptvScreen("open_updates");
         }
-        @JavascriptInterface public void ipaOpenFootballGuide() { openIptvScreen("open_football"); }
+        @JavascriptInterface public void ipaOpenFootballWithChannels(String channels) {
+            runOnUiThread(() -> {
+                dev.personaliptv.AplCatalogMigration.stageFootballChannels(channels);
+                startActivity(new Intent(MainActivity.this, dev.personaliptv.MainActivity.class)
+                        .putExtra("open_football", true));
+            });
+        }
         @JavascriptInterface public void ipaOpenOriginalPlayer() { openIptvScreen("open_original"); }
         private void openIptvScreen(String screen) {
             runOnUiThread(() -> startActivity(new Intent(MainActivity.this, dev.personaliptv.MainActivity.class)

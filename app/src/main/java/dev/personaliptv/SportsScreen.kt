@@ -160,7 +160,8 @@ fun SportsScreen(
     onWatchableOnly: (Boolean) -> Unit, onChannel: (Channel) -> Unit,
     onMap: (MatchBroadcast, Channel) -> Unit, onUnmap: (MatchBroadcast, Channel) -> Unit,
     onExpand: () -> Unit, onPreviewPlayer: (ExoPlayer?) -> Unit,
-    onRefresh: () -> Unit, onSettings: () -> Unit, onHome: () -> Unit
+    onRefresh: () -> Unit, onSettings: () -> Unit, onHome: () -> Unit,
+    standaloneFootball: Boolean = false
 ) {
     var mappingStation by remember { mutableStateOf<MatchBroadcast?>(null) }
     var mappingQuery by remember { mutableStateOf("") }
@@ -229,10 +230,10 @@ fun SportsScreen(
     }
     Column(Modifier.fillMaxSize().background(Color(0xFF060B1C)).padding(if (isTv) 16.dp else 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (isTv) SportsTile(modifier = Modifier.width(86.dp).height(43.dp), onClick = onHome) {
+            if (isTv && !standaloneFootball) SportsTile(modifier = Modifier.width(86.dp).height(43.dp), onClick = onHome) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("‹ HOME", color = Color.White) }
             }
-            Text("SPORTS", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            if (!standaloneFootball) Text("SPORTS", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             SportsTile(selected = !watchableOnly, modifier = Modifier.width(if (isTv) 100.dp else 65.dp).height(43.dp),
                 onClick = { onWatchableOnly(false) }) {

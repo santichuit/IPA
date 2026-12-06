@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import dev.personaliptv.data.AppDatabase
 import dev.personaliptv.data.BoundedInputStream
+import dev.personaliptv.data.Channel
+import dev.personaliptv.data.M3uParser
 import dev.personaliptv.data.CatalogSource
 import dev.personaliptv.data.PlaylistCatalog
 import dev.personaliptv.data.PlaylistSource
@@ -11,6 +13,31 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object AplCatalogMigration {
+    // Keep playlist URLs in memory while the native football guide opens.
+    private var footballChannels = emptyList<Channel>()
+
+    @JvmStatic
+    fun stageFootballChannels(json: String) {
+        footballChannels = runCatching {
+            val rows = JSONArray(json)
+            buildList {
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val url = row.optString("url")
+                    if (Uri.parse(url).scheme?.lowercase() !in setOf("http", "https")) continue
+                    val name = row.optString("name")
+                    if (name.isBlank()) continue
+                    val headers = row.optString("userAgent").takeIf { it.isNotBlank() }
+                        ?.let { mapOf("User-Agent" to it) }.orEmpty()
+                    add(Channel(M3uParser.sha256("apl-football:$url"), name, row.optString("group"),
+                        row.optString("tvgId"), row.optString("logo"), url, headers))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun takeFootballChannels(): List<Channel> = footballChannels.also { footballChannels = emptyList() }
+
     @JvmStatic
     fun source(context: Context): String {
         val prefs = PlaylistCatalog.preferences(context)
