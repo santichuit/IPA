@@ -45,13 +45,16 @@
     /* ---------- categories ---------- */
     function categories() {
         var cat = D.catalog(), adult = TV.pref("showAdult");
+        var countryIds = TV.pref("liveCountries") || [];
         var list = [
+            { id: "mycountries", name: T("My Countries"), count: 0 },
             { id: "fav", name: T("Favorites"), count: D.favIds().length },
             { id: "recent", name: T("Recent"), count: (TV.load("recent", []) || []).length },
             { id: "all", name: T("All Channels"), count: 0 }
         ];
         D.chanGroups().forEach(function (g) { list.push({ id: "grp:" + g.id, name: g.name, count: g.ids.length, mine: true }); });   // your own groups
-        (cat ? cat.live.cats : []).forEach(function (c) { if ((adult || !c.adult) && !c.off) { list.push(c); list[2].count += c.count; } });
+        (cat ? cat.live.cats : []).forEach(function (c) { if ((adult || !c.adult) && !c.off) { list.push(c); list[3].count += c.count; } });
+        list[0].count = (cat ? cat.live.cats : []).filter(function (c) { return countryIds.indexOf(c.grp) >= 0 && !c.off && (adult || !c.adult); }).reduce(function (n, c) { return n + c.count; }, 0);
         // first: every category in a list (a big account has hundreds: too many to scroll through here)
         list.unshift({ id: "pick", name: T("Categories"), count: 0 });
         return list;
@@ -66,7 +69,8 @@
             return { label: (c.tag ? c.tag + " · " : "") + c.name + (c.count ? "  ·  " + c.count : ""), check: c.id === currentId, focus: c.id === currentId,
                      run: function () { onPick(c); } };
         }
-        top = top || [];
+        top = (top || []).slice();
+        if (k === "live") top.unshift({ label: T("Choose My Countries"), icon: "list", run: chooseCountries });
         if (all.length <= 40) { TV.menu(title || T("Category"), top.concat(all).map(item)); return; }
         var groups = [], by = {}, curGroup = null;
         all.forEach(function (c) {
@@ -110,18 +114,46 @@
         var c = cats[catIndex];
         if (!c || c.id === "pick") return;
         TV.setPref("liveCat", c.id);
-        var items = D.channelsIn(c.id), idx = 0;
+        var countryIds = TV.pref("liveCountries") || [];
+        var items = c.id === "mycountries" ? countryIds.reduce(function (a, g) {
+            return a.concat(D.catalog().live.cats.filter(function (x) { return x.grp === g && !x.off; }).reduce(function (b, x) { return b.concat(D.channelsIn(x.id)); }, []));
+        }, []) : D.channelsIn(c.id), idx = 0;
+        if (c.id === "mycountries") {
+            var uniq = {}; items = items.filter(function (x) { if (uniq[x.id]) return false; uniq[x.id] = 1; return true; });
+            items.sort(function (a, b) { return (a.country || "").localeCompare(b.country || "") || (a.num || 0) - (b.num || 0); });
+        }
         var want = keepId || (playing && playing.id);
         if (want) for (var i = 0; i < items.length; i++) if (items[i].id === want || (items[i].variants && items[i].variants.some(function (v) { return v.id === want; }))) { idx = i; break; }
         cards.set(items, idx);
         cards.setActive(zone === "cards" && TV.shell.focusOn() === "view");
         var old = cardsBox.querySelector(".lv__empty");
         if (old) old.parentNode.removeChild(old);
-        if (!items.length) cardsBox.appendChild(el("div", "lv__empty", esc(c.id === "fav" ? T("No favorites yet: hold OK on a channel to add it.") : T("No channels here."))));
+        if (!items.length) cardsBox.appendChild(el("div", "lv__empty", esc(c.id === "mycountries" && !countryIds.length ? T("Choose your main countries in Categories.") : c.id === "fav" ? T("No favorites yet: hold OK on a channel to add it.") : T("No channels here."))));
         TV.epg.ensure(items.slice(Math.max(0, idx - 3), idx + 8));
         showInfo(cards.current());
         infoFor = cards.current();          // so the header follows when the guide arrives after (view.refresh)
         schedulePreview(cards.current());
+    }
+
+    function chooseCountries() {
+        var cat = D.catalog(), groups = {}, selected = TV.pref("liveCountries") || [];
+        (cat ? cat.live.cats : []).forEach(function (c) {
+            if (!c.grp || c.off || c.adult && !TV.pref("showAdult")) return;
+            groups[c.grp] = groups[c.grp] || { name: D.groupLabel(c.grp), count: 0 };
+            groups[c.grp].count += c.count;
+        });
+        var entries = Object.keys(groups).sort(function (a, b) { return groups[a].name.localeCompare(groups[b].name); }).map(function (id) {
+            return { label: groups[id].name + " · " + groups[id].count, check: selected.indexOf(id) >= 0, run: function () {
+                var now = TV.pref("liveCountries") || [], at = now.indexOf(id);
+                if (at >= 0) now.splice(at, 1); else now.push(id);
+                TV.setPref("liveCountries", now);
+                cats = categories(); buildChips();
+                var atMine = cats.findIndex(function (x) { return x.id === "mycountries"; });
+                if (atMine >= 0) { catIndex = atMine; zone = "cards"; loadCategory(); paintChips(); }
+                chooseCountries();
+            } };
+        });
+        TV.menu(T("My Countries"), [{ label: T("Done"), focus: true, run: function () {} }].concat(entries));
     }
 
     /* ---------- channel cards ---------- */
@@ -430,7 +462,8 @@
             buildChips();
             var want = TV.pref("liveCat");
             if (want === "fav" && !D.favIds().length) want = null;
-            catIndex = D.favIds().length ? 1 : Math.min(4, cats.length - 1);   // after Categories: Favorites, or your first category
+            var mineIndex = cats.findIndex(function (c) { return c.id === "mycountries"; });
+            catIndex = mineIndex >= 0 && (TV.pref("liveCountries") || []).length ? mineIndex : D.favIds().length ? 2 : Math.min(5, cats.length - 1);
             for (var i = 0; i < cats.length; i++) if (cats[i].id === want) { catIndex = i; break; }
             zone = "cards";
             paintChips();
@@ -481,6 +514,7 @@
             return false;
         },
         ok: function () {
+            if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "mycountries" && !(TV.pref("liveCountries") || []).length) { chooseCountries(); return; }
             if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "pick") {
                 var cur = TV.pref("liveCat");
                 pickCategory(cur, function (c) {

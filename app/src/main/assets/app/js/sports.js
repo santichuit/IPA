@@ -770,13 +770,16 @@
     var HOW = { guide: 3, tv: 3, name: 2, rights: 1 };
 
     var where = {}, findTimer = null, findTok = 0, finding = false;
-    function findSoon(ms) { clearTimeout(findTimer); findTimer = setTimeout(findAll, ms || 300); }
+    function findSoon(ms, match) {
+        if (!match || where[match.id] || finding) return;
+        clearTimeout(findTimer); findTimer = setTimeout(function () { findAll(match); }, ms || 150);
+    }
     function guideEnd() { return Date.now() + 25 * 3600000; }         // the guide is read up to 26 h ahead (epg.js)
     /* The channels for every match still to come or in play, in small steps (the remote keeps answering) */
     var namedMemo = null, findDone = false;
-    function findAll() {
+    function findAll(selected) {
         var cat = D.catalog(), tok = ++findTok;
-        var seenIds = {}, pool = matches.concat(mine, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
+        var seenIds = {}, pool = selected ? [selected] : matches.concat(mine, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
         var ms = pool.filter(function (m) {
             return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m)) && m.start < Date.now() + 17 * 86400000)) && Date.now() - m.start < 5 * 3600000;
         });
@@ -1344,7 +1347,7 @@
     /* ---------- the page ---------- */
     var root, page, barEl, rowsEl, msgEl, chipNav = null, chipDefs = [], strips = [], zone = -1, visible = false;
     var pageTop = 0;
-    var dayOff = 0, sportId = "all", matches = [], mine = [], loadTok = 0, loading = false, failed = false, timer = null, shownSig = "";
+    var dayOff = 0, sportId = "soccer", matches = [], mine = [], loadTok = 0, loading = false, failed = false, timer = null, shownSig = "";
     function build() {
         root = TV.$("v-sports");
         root.innerHTML = "";
@@ -1374,15 +1377,16 @@
         // in a list: eight chips of sports went off the screen
         chipDefs = [{ favs: true, label: T("Favorites") }, { day: "past", label: T("Results"), first: true }, { day: 0, label: T("Today") }, { day: 1, label: T("Tomorrow") }, { day: "next", label: T("Upcoming") },
                     { cal: true, label: isCalDay() ? shortDay(dayStart(dayOff)) : T("Calendar") }];
-        var sports = SPORTS.filter(function (sp) { return count(sp.id) > 0; });
-        if (sportId !== "all" && !sports.some(function (sp) { return sp.id === sportId; })) sportId = "all";
-        if (sports.length > 1) {
-            var cur = sportId === "all" ? null : SPORTS.filter(function (sp) { return sp.id === sportId; })[0];
-            chipDefs.push({ sports: true, label: cur ? T(cur.label) : T("All Sports"), n: cur ? count(cur.id) : 0, first: true });
-        }
+        var todayChip = chipDefs[2];
+        chipDefs = [todayChip];
+        ["soccer", "basketball", "football"].forEach(function (id) {
+            var sp = SPORTS.filter(function (x) { return x.id === id; })[0];
+            if (sp) chipDefs.push({ chooseSport: id, label: id === "football" ? "NFL" : T(sp.label), n: count(id), first: id === "soccer" });
+        });
+        chipDefs.push({ sports: true, label: T("More"), first: true });
         barEl.innerHTML = "";
         var tiles = chipDefs.map(function (d) {
-            var on = d.cal ? isCalDay() : d.day !== undefined ? d.day === dayOff : false;
+            var on = d.chooseSport ? sportId === d.chooseSport : d.cal ? isCalDay() : d.day !== undefined ? d.day === dayOff : false;
             var c = el("div", "chip" + (on ? " is-current" : "") + (d.sports && sportId !== "all" ? " is-on" : "") + (d.first ? " sports__gap" : ""), (d.favs ? TV.icon("star", 24) + "&nbsp;" : d.cal ? TV.icon("calendar", 26) + "&nbsp;" : d.sports ? TV.icon("list", 24) + "&nbsp;&nbsp;" : "") + esc(d.label) + (d.n ? "<span class='chip__n'>" + d.n + "</span>" : ""));
             barEl.appendChild(c);
             return c;
@@ -1394,6 +1398,7 @@
         if (!d) return;
         TV.sound.select();
         if (d.favs) { openSetup(); return; }
+        if (d.chooseSport) { chooseSport(d.chooseSport); drawBar(); return; }
         if (d.cal) { openCal(); return; }
         if (d.sports) { sportsMenu(); return; }
         if (d.day !== undefined) { if (d.day === dayOff) return; dayOff = d.day; matches = []; mine = []; load(true); }
@@ -1401,13 +1406,13 @@
     }
     /* The sports in a list, like Live TV's categories: All Sports, then the ones with matches, each with its count */
     function sportsMenu() {
-        var list = [{ id: "all", label: T("All Sports"), n: count("all") }].concat(SPORTS.filter(function (sp) { return count(sp.id) > 0; })
-            .map(function (sp) { return { id: sp.id, label: T(sp.label), n: count(sp.id) }; }));
+        var list = [{ id: "all", label: T("All Sports"), n: count("all") }].concat(SPORTS
+            .map(function (sp) { return { id: sp.id, label: sp.id === "football" ? "NFL" : T(sp.label), n: count(sp.id) }; }));
         TV.menu(T("Sports"), list.map(function (x) {
             return { label: x.label + "  ·  " + x.n, check: x.id === sportId, focus: x.id === sportId, run: function () { chooseSport(x.id); } };
         }));
     }
-    function chooseSport(id) { if (id === sportId) return; sportId = id; drawRows(); drawBar(); }
+    function chooseSport(id) { if (id === sportId) return; sportId = id; matches = []; mine = []; load(true); drawBar(); }
     function msg(t, spin) {
         msgEl.className = "empty sports__msg" + (spin ? " is-spin" : "");
         if (spin) msgEl.innerHTML = TV.spinner(76); else msgEl.textContent = t;
@@ -1557,11 +1562,12 @@
         }
         var asked0 = {};
         SPORTS.forEach(function (sp) {
+            if (sportId !== "all" && sp.id !== sportId) return;
             if (sp.all) { if (sp.leagues.some(function (lg) { return follows(sp, lg); }) || hasTeams(sp.id)) ask(sp, null); return; }
             sp.leagues.forEach(function (lg) { if (follows(sp, lg)) { asked0[sp.id + "/" + lg[0]] = 1; ask(sp, lg); } });
         });
         return warmSchedules().then(function () {
-            teamLeagues().forEach(function (x) { if (!asked0[x.sp.id + "/" + x.lg[0]]) { asked0[x.sp.id + "/" + x.lg[0]] = 1; ask(x.sp, x.lg); } });
+            teamLeagues().forEach(function (x) { if ((sportId === "all" || x.sp.id === sportId) && !asked0[x.sp.id + "/" + x.lg[0]]) { asked0[x.sp.id + "/" + x.lg[0]] = 1; ask(x.sp, x.lg); } });
             return Promise.all([Promise.all(jobs), myTeams(from, to, to <= Date.now())]);
         }).then(function (r) {
             // your teams' matches of that day in a competition you don't follow: its scoreboard too, for the score in play
@@ -1609,7 +1615,7 @@
                 if (!visible && !sheet.open) return;
                 var changed = fresh || sigNow() !== shownSig;
                 if (changed) { drawBar(); drawRows(); } else refreshShown();
-                if (changed || !findDone) findSoon(fresh ? 300 : 1500);
+                // Channel matching is deferred until a game is opened.
             };
             // a refresh (not a day you chose): drawn once the remote rests, never in the middle of a move
             if (fresh) show(); else TV.calm(show, 500);
@@ -1642,7 +1648,7 @@
             lists.forEach(function (l) { (l || []).forEach(function (m) { if (store[m.id]) keep(m); }); });
             TV.calm(function () {                                       // once the remote rests
                 if (!visible && !sheet.open) return;
-                if (sigNow() !== shownSig) { drawBar(); drawRows(); findSoon(1500); } else refreshShown();
+                if (sigNow() !== shownSig) { drawBar(); drawRows(); } else refreshShown();
             }, 500);
         });
     }
@@ -2125,7 +2131,7 @@
         TV.pushNav(sheetScreen);
         sheet.draw(true);
         tick();
-        if (!where[m.id] && !finding && m.state !== "post") findSoon(50);
+        if (!where[m.id] && m.state !== "post") findSoon(50, m);
         summaryOf(m).then(function () { if (sheet.open && sheet.m === m) sheet.draw(); });
         if (m.state === "post" && !/CANCEL|POSTPONED/.test(m.status)) setTimeout(function () {
             findVideo(m).then(function (v) { if (v && sheet.open && sheet.m === m) sheet.draw(); });
@@ -2921,6 +2927,7 @@
     function calMarks() {
         cal.asked = Date.now(); cal.marks = {}; cal.mine = {};
         SPORTS.forEach(function (sp) {
+            if (sportId !== "all" && sp.id !== sportId) return;
             if (sp.all) return;
             sp.leagues.forEach(function (lg) {
                 if (!follows(sp, lg)) return;
@@ -3071,8 +3078,8 @@
             if (m) { TV.sound.select(); openMatch(m); }
         }
     };
-    TV.epg.onUpdate(function () { if (visible || sheet.open) findSoon(1500); });
-    D.onChange(function () { langsCache = null; aliasMemo = {}; if (visible || sheet.open) findSoon(1500); });
+    TV.epg.onUpdate(function () { if (visible || sheet.open) refreshShown(); });
+    D.onChange(function () { langsCache = null; aliasMemo = {}; if (visible || sheet.open) refreshShown(); });
 
     TV.views = TV.views || {};
     TV.views.sports = view;
