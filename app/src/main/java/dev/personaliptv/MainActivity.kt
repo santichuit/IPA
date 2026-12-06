@@ -276,14 +276,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        if (isTv && savedInstanceState == null &&
-            (intent.action == Intent.ACTION_MAIN || intent.getBooleanExtra("open_settings", false))) {
+        if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN) {
             startActivity(Intent(this, com.knikt.apltv.MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             finish()
             return
         }
+        val isTv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
         if (intent.getBooleanExtra("open_settings", false)) screen = "Settings"
         db = AppDatabase(this)
         if (RecordingRuntime.channelId == null) db.reconcile()
