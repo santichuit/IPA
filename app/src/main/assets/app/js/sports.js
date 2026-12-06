@@ -709,7 +709,7 @@
 
     // The official broadcasters of a match where you live
     function tvOf(m) { var cc = rights().cc; return (m.tv && m.tvCc === cc ? m.tv : null) || (cc === "US" ? m.bc : []) || []; }   // another region in Settings: not the last one's
-    var tvSoon = TV.debounce(function () { refreshShown(); findSoon(300); }, 500);
+    var tvSoon = TV.debounce(function () { refreshShown(); refreshSelectedChannels(); }, 500);
     function officialTv(list) {
         var cc = rights().cc;
         function take(m, l) {
@@ -769,22 +769,27 @@
     function tvPat(p) { var star = p.slice(-1) === "*"; return { key: tvKey(star ? p.slice(0, -1) : p), star: star }; }
     var HOW = { guide: 3, tv: 3, name: 2, rights: 1 };
 
-    var where = {}, findTimer = null, findTok = 0, finding = false;
+    var where = {}, findTimer = null, findTok = 0;
     function findSoon(ms, match) {
-        if (!match || where[match.id] || finding) return;
-        clearTimeout(findTimer); findTimer = setTimeout(function () { findAll(match); }, ms || 150);
+        if (!match || match.state === "post" || /CANCEL|POSTPONED|ABANDON/.test(match.status)) return;
+        clearTimeout(findTimer);
+        ++findTok;
+        findTimer = setTimeout(function () { findAll(match); }, ms);
+    }
+    function refreshSelectedChannels() {
+        where = {};
+        if (sheet.open) findSoon(250, sheet.m);
     }
     function guideEnd() { return Date.now() + 25 * 3600000; }         // the guide is read up to 26 h ahead (epg.js)
-    /* The channels for every match still to come or in play, in small steps (the remote keeps answering) */
-    var namedMemo = null, findDone = false;
-    function findAll(selected) {
+    var namedMemo = null;
+    function findAll(match) {
         var cat = D.catalog(), tok = ++findTok;
-        var seenIds = {}, pool = selected ? [selected] : matches.concat(mine, sheet.open && sheet.m ? [sheet.m] : []).filter(function (m) { if (seenIds[m.id]) return false; seenIds[m.id] = 1; return true; });
-        var ms = pool.filter(function (m) {
-            return m.state !== "post" && !/CANCEL|POSTPONED|ABANDON/.test(m.status) && (m.start < guideEnd() || ((tvOf(m).length || tvRights(m)) && m.start < Date.now() + 17 * 86400000)) && Date.now() - m.start < 5 * 3600000;
-        });
-        if (!cat || !ms.length) { ms.forEach(function (m) { where[m.id] = { langs: {}, order: [], n: 0 }; }); refreshShown(); return; }
-        finding = true;
+        var ms = [match];
+        if (!cat) {
+            where[match.id] = { langs: {}, order: [], n: 0 };
+            refreshShown();
+            return;
+        }
         var idx = {}, found = {}, chans = cat.live.chans.filter(visibleChan), now = Date.now();
         ms.forEach(function (m) { found[m.id] = []; });
         var from = Infinity, to = 0;
@@ -866,10 +871,10 @@
         }
         function full(h) { for (var id in h) if (h[id].side === 3) return true; return false; }
         function finish() {
-            finding = false; findDone = true;
             ms.forEach(function (m) {
                 var l = found[m.id], sure = l.some(function (x) { return x.how === "guide" || x.how === "tv"; });
                 where[m.id] = arrange(sure ? l.filter(function (x) { return x.how !== "rights"; }) : l);
+                where[m.id].checkedAt = Date.now();
                 where[m.id].net = nets[m.id] || "";
                 where[m.id].guess = !sure && l.some(function (x) { return x.how === "rights"; });
             });
@@ -1373,17 +1378,13 @@
     function count(id) { return matches.filter(function (m) { return id === "all" || m.sport === id; }).length; }
     function drawBar() {
         var at = chipNav.current() ? chipNav.index : -1;
-        // Your favourites first; then the calendar; then ONE chip for the sports (the one you are on), which opens them
-        // in a list: eight chips of sports went off the screen
-        chipDefs = [{ favs: true, label: T("Favorites") }, { day: "past", label: T("Results"), first: true }, { day: 0, label: T("Today") }, { day: 1, label: T("Tomorrow") }, { day: "next", label: T("Upcoming") },
-                    { cal: true, label: isCalDay() ? shortDay(dayStart(dayOff)) : T("Calendar") }];
-        var todayChip = chipDefs[2];
-        chipDefs = [todayChip];
+        chipDefs = [{ day: 0, label: T("Today") }];
         ["soccer", "basketball", "football"].forEach(function (id) {
             var sp = SPORTS.filter(function (x) { return x.id === id; })[0];
             if (sp) chipDefs.push({ chooseSport: id, label: id === "football" ? "NFL" : T(sp.label), n: count(id), first: id === "soccer" });
         });
         chipDefs.push({ sports: true, label: T("More"), first: true });
+        chipDefs.push({ retry: true, label: T("Refresh") });
         barEl.innerHTML = "";
         var tiles = chipDefs.map(function (d) {
             var on = d.chooseSport ? sportId === d.chooseSport : d.cal ? isCalDay() : d.day !== undefined ? d.day === dayOff : false;
@@ -1391,13 +1392,14 @@
             barEl.appendChild(c);
             return c;
         });
-        chipNav.setTiles(tiles, at >= 0 ? Math.min(at, tiles.length - 1) : 2);
+        chipNav.setTiles(tiles, at >= 0 ? Math.min(at, tiles.length - 1) : 1);
         if (zone !== -1 || !active()) chipNav.blur();
     }
     function pick(d) {
         if (!d) return;
         TV.sound.select();
         if (d.favs) { openSetup(); return; }
+        if (d.retry) { load(true); return; }
         if (d.chooseSport) { chooseSport(d.chooseSport); drawBar(); return; }
         if (d.cal) { openCal(); return; }
         if (d.sports) { sportsMenu(); return; }
@@ -1408,9 +1410,14 @@
     function sportsMenu() {
         var list = [{ id: "all", label: T("All Sports"), n: count("all") }].concat(SPORTS
             .map(function (sp) { return { id: sp.id, label: sp.id === "football" ? "NFL" : T(sp.label), n: count(sp.id) }; }));
-        TV.menu(T("Sports"), list.map(function (x) {
+        var options = list.map(function (x) {
             return { label: x.label + "  ·  " + x.n, check: x.id === sportId, focus: x.id === sportId, run: function () { chooseSport(x.id); } };
-        }));
+        });
+        options.push({ label: T("Sports Favorites"), run: openSetup });
+        if (global.APLAndroid && global.APLAndroid.ipaOpenFootballGuide) {
+            options.push({ label: T("International Football Guide"), run: function () { global.APLAndroid.ipaOpenFootballGuide(); } });
+        }
+        TV.menu(T("Sports"), options);
     }
     function chooseSport(id) { if (id === sportId) return; sportId = id; matches = []; mine = []; load(true); drawBar(); }
     function msg(t, spin) {
@@ -1553,79 +1560,83 @@
     function load(fresh) {
         var tok = ++loadTok, sp0 = span(), from = sp0[0], to = sp0[1], days = espnDaysIn(from, to), jobs = [], ahead = dayOff === "next" || dayOff === "past" || isCalDay(), t0 = Date.now();
         loading = true;
-        if (fresh) { failed = false; mine = []; drawRows(); }
+        if (fresh) { failed = false; drawBar(); drawRows(); }
         function ask(sp, lg) {
             if (is365(lg)) { jobs.push(range365(sp, lg, from, to).then(null, function () { return null; })); return; }
             if (!ahead || !lg) { days.forEach(function (d) { jobs.push(league(sp, lg, d).then(null, function () { return null; })); }); return; }
             // what comes next, the results, a calendar's day: the month (or the two months) at once
             monthsIn(days).forEach(function (ym) { jobs.push(month(sp, lg, ym).then(null, function () { return null; })); });
         }
-        var asked0 = {};
+        var selectedSport = sportId;
+        var seen = {}, results = [], successfulFeeds = 0;
+        function renderFixtures() {
+            if (tok !== loadTok || !visible) return;
+            drawBar();
+            if (sigNow() !== shownSig || !loading) drawRows();
+            else refreshShown();
+        }
+        var renderSoon = TV.debounce(renderFixtures, 80);
+        function collect(list) {
+            if (tok !== loadTok || !list) return;
+            successfulFeeds++;
+            list.forEach(function (m) {
+                if (seen[m.id] || m.start < from || m.start >= to || stale(m)) return;
+                if (selectedSport === "football" && m.league[0] !== "nfl") return;
+                seen[m.id] = true;
+                results.push(keep(m));
+            });
+            if (results.length) {
+                matches = results.slice().sort(byTime);
+                mine = matches.filter(isFavMatch);
+                renderSoon();
+            }
+        }
         SPORTS.forEach(function (sp) {
-            if (sportId !== "all" && sp.id !== sportId) return;
-            if (sp.all) { if (sp.leagues.some(function (lg) { return follows(sp, lg); }) || hasTeams(sp.id)) ask(sp, null); return; }
-            sp.leagues.forEach(function (lg) { if (follows(sp, lg)) { asked0[sp.id + "/" + lg[0]] = 1; ask(sp, lg); } });
+            if (selectedSport !== "all" && sp.id !== selectedSport) return;
+            if (sp.all) { ask(sp, null); return; }
+            var leagues = sp.leagues.filter(function (lg) {
+                if (selectedSport === "football") return lg[0] === "nfl";
+                return follows(sp, lg);
+            });
+            if (!leagues.length) leagues = sp.leagues.filter(function (lg) {
+                return !kind(lg, "w") && !kind(lg, "x") && lg[0] !== "club.friendly";
+            });
+            if (sp.id === "soccer") {
+                var priority = ["arg.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa", "uefa.europa.conf"];
+                leagues = leagues.slice().sort(function (a, b) {
+                    var x = priority.indexOf(a[0]), y = priority.indexOf(b[0]);
+                    return (x < 0 ? priority.length : x) - (y < 0 ? priority.length : y);
+                });
+            }
+            leagues.forEach(function (lg) { ask(sp, lg); });
         });
-        return warmSchedules().then(function () {
-            teamLeagues().forEach(function (x) { if ((sportId === "all" || x.sp.id === sportId) && !asked0[x.sp.id + "/" + x.lg[0]]) { asked0[x.sp.id + "/" + x.lg[0]] = 1; ask(x.sp, x.lg); } });
-            return Promise.all([Promise.all(jobs), myTeams(from, to, to <= Date.now())]);
-        }).then(function (r) {
-            // your teams' matches of that day in a competition you don't follow: its scoreboard too, for the score in play
-            var more = [], asked = {};
-            r[1].forEach(function (m) {
-                var sp = sportOf(m.sport), mdays = ahead ? [espnDay(m.start)] : days;
-                if (!sp || sp.all || m.start < from || m.start >= to || activeKey(m)) return;
-                if (is365(m.league)) { if (!asked[m.lkey]) { asked[m.lkey] = 1; more.push(range365(sp, m.league, from, to).then(null, function () { return null; })); } return; }
-                if (ahead) {
-                    var ym = espnDay(m.start).slice(0, 6);
-                    if (!asked[m.lkey + ym]) { asked[m.lkey + ym] = 1; more.push(month(sp, m.league, ym).then(null, function () { return null; })); }
-                    return;
-                }
-                mdays.forEach(function (d) {
-                    if (asked[m.lkey + d]) return;
-                    asked[m.lkey + d] = 1;
-                    more.push(league(sp, m.league, d).then(null, function () { return null; }));
-                });
-            });
-            return Promise.all(more).then(function (extra) { return { lists: r[0].concat(extra), mine: r[1] }; });
-        }).then(function (r) {
+        if (chosen() && chosen().teams.some(function (team) { return selectedSport === "all" || team.s === selectedSport; })) {
+            myTeams(from, to, false).then(function (teamMatches) {
+                collect(teamMatches.filter(function (m) { return selectedSport === "all" || m.sport === selectedSport; }));
+            }, function () {});
+        }
+        return Promise.all(jobs.map(function (job) { return job.then(collect); })).then(function () {
             if (tok !== loadTok) return;
-            var seen = {}, out = [], ok = 0;
-            r.lists.forEach(function (l) {
-                if (!l) return;
-                ok++;
-                l.forEach(function (m) {
-                    if (seen[m.id] || m.start < from || m.start >= to || !(activeKey(m) || isFavMatch(m)) || stale(m)) return;
-                    seen[m.id] = 1; out.push(keep(m));
-                });
-            });
-            loading = false; failed = !ok && jobs.length > 0;
-            matches = out.sort(byTime);
-            if (fresh) TV.log("sports: " + out.length + " matches (" + dayOff + ") in " + (Date.now() - t0) + " ms, " + jobs.length + " requests");
-            // My Teams: your teams' matches in what is shown (today's, tomorrow's, or the calendar's)
-            var mid = {}, twins = r.mine.map(function (m) { return espnTwin(m, r.lists); });
-            twinFav = {};
-            twins.forEach(function (tw) { if (tw) twinFav[tw.id] = 1; });         // its tile and banner say it is yours (★)
-            mine = out.filter(isFavMatch);
-            mine.forEach(function (m) { mid[m.id] = 1; });
-            r.mine.forEach(function (m, i) { var tw = twins[i]; if (tw) m = tw; if (!mid[m.id]) { mid[m.id] = 1; mine.push(tw ? keep(m) : keepSoft(m)); } });
-            officialTv(matches.concat(mine));
-            if (!visible && !sheet.open) return;
-            var show = function () {
-                if (!visible && !sheet.open) return;
-                var changed = fresh || sigNow() !== shownSig;
-                if (changed) { drawBar(); drawRows(); } else refreshShown();
-                // Channel matching is deferred until a game is opened.
-            };
-            // a refresh (not a day you chose): drawn once the remote rests, never in the middle of a move
-            if (fresh) show(); else TV.calm(show, 500);
+            loading = false;
+            failed = !successfulFeeds;
+            if (successfulFeeds) {
+                matches = results.slice().sort(byTime);
+                mine = matches.filter(isFavMatch);
+            }
+            renderFixtures();
+            if (fresh) TV.log("sports: " + matches.length + " matches in " + (Date.now() - t0) + " ms, " + successfulFeeds + "/" + jobs.length + " feeds");
+        }).catch(function () {
+            if (tok !== loadTok) return;
+            loading = false;
+            failed = true;
+            renderFixtures();
         });
     }
     function tick() {
         clearTimeout(timer);
         if (!visible && !sheet.open) return;
         timer = setTimeout(function () {
-            if (dayStart(0) !== today) { today = dayStart(0); load(false); }
+            if (dayStart(0) !== today) { today = dayStart(0); matches = []; mine = []; load(true); }
             else refreshLive();
             tick();
         }, 30000);
@@ -2131,7 +2142,8 @@
         TV.pushNav(sheetScreen);
         sheet.draw(true);
         tick();
-        if (!where[m.id] && m.state !== "post") findSoon(50, m);
+        if (!where[m.id] || Date.now() - where[m.id].checkedAt > 10 * 60000) findSoon(0, m);
+        officialTv([m]);
         summaryOf(m).then(function () { if (sheet.open && sheet.m === m) sheet.draw(); });
         if (m.state === "post" && !/CANCEL|POSTPONED/.test(m.status)) setTimeout(function () {
             findVideo(m).then(function (v) { if (v && sheet.open && sheet.m === m) sheet.draw(); });
@@ -3040,7 +3052,6 @@
         enter: function () {
             if (zone >= strips.length) zone = strips.length - 1;
             paint(true);
-            if (!fav()) openSetup();                     // the first time: your favourites
         },
         blur: function () { zone = -1; paint(false); },
         tap: function (target) {
@@ -3078,8 +3089,8 @@
             if (m) { TV.sound.select(); openMatch(m); }
         }
     };
-    TV.epg.onUpdate(function () { if (visible || sheet.open) refreshShown(); });
-    D.onChange(function () { langsCache = null; aliasMemo = {}; if (visible || sheet.open) refreshShown(); });
+    TV.epg.onUpdate(function () { if (sheet.open) refreshSelectedChannels(); });
+    D.onChange(function (why) { langsCache = null; aliasMemo = {}; if (why === "catalog" || why === "hidden") { namedMemo = null; refreshSelectedChannels(); } });
 
     TV.views = TV.views || {};
     TV.views.sports = view;

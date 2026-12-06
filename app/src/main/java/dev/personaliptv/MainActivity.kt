@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -274,6 +275,9 @@ class MainActivity : ComponentActivity() {
         else message = "Notification permission is required to show recording status"
     }
 
+    private val updatesOnly get() = intent.getBooleanExtra("open_updates", false)
+    private val settingsOnly get() = intent.getBooleanExtra("open_settings", false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN) {
@@ -283,7 +287,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         val isTv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
-        if (intent.getBooleanExtra("open_settings", false)) screen = "Settings"
+        if (settingsOnly || updatesOnly) screen = "Settings"
+        if (intent.getBooleanExtra("open_football", false)) screen = "Sports"
         db = AppDatabase(this)
         if (RecordingRuntime.channelId == null) db.reconcile()
         sourceInput = prefs.getString("playlist", "").orEmpty()
@@ -321,8 +326,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalIsTv provides isTv, LocalBufferPreset provides bufferPreset,
                 LocalVideoResolutionObserver provides ::rememberVideoResolution, LocalEpgGuide provides epgGuide) {
-                if (isTv) TvMaterialTheme { AppScreen() }
-                else MobileMaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65D6D1))) { AppScreen() }
+                val content: @Composable () -> Unit = {
+                    if (settingsOnly || updatesOnly) {
+                        Column(Modifier.fillMaxSize().background(Color(0xFF060B1C))
+                            .safeDrawingPadding().padding(20.dp)) {
+                            Button(onClick = { finish() }) { Text("‹ Back") }
+                            if (updatesOnly) UpdateSettingsCard() else SettingsScreen()
+                        }
+                    } else AppScreen()
+                }
+                if (isTv) TvMaterialTheme { content() }
+                else MobileMaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF65D6D1))) { content() }
             }
         }
     }
@@ -333,7 +347,8 @@ class MainActivity : ComponentActivity() {
         refreshLists()
         updatePlaylistStatus()
         PlaylistRefreshJob.schedule(this)
-        if (System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6 * 60 * 60 * 1000L)
+        if (updatesOnly && downloadedUpdate == null) checkForUpdates()
+        else if (System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6 * 60 * 60 * 1000L)
             checkForUpdates(silent = true)
     }
 
@@ -1116,6 +1131,24 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun UpdateSettingsCard() {
+        SettingsCard("App updates") {
+            Text("Installed version ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
+            if (updateStatus.isNotBlank()) Text(updateStatus, color = Color(0xFFFFEB91))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { checkForUpdates() }, enabled = !updateChecking && !updateDownloading) { Text("Check for updates") }
+                if (availableUpdate != null) Button(onClick = { downloadUpdate() }, enabled = !updateDownloading) { Text("Download and install") }
+                availableUpdate?.let { available -> Button(onClick = {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.apkUrl))) }
+                        .onFailure { updateStatus = "Could not open a browser for the APK" }
+                }) { Text("Open APK in browser") } }
+                if (downloadedUpdate != null) Button(onClick = { installDownloadedUpdate() }) { Text("Install downloaded update") }
+            }
+            Text("The app checks when opened. Android may ask you to allow and confirm installation.", color = Color.LightGray)
+        }
+    }
+
+    @Composable
     private fun SettingsScreen() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsCard("When you leave the app") {
@@ -1132,20 +1165,7 @@ class MainActivity : ComponentActivity() {
                     else "This device does not support a floating window. Streams stop when you leave.",
                     color = Color.LightGray)
             }
-            SettingsCard("App updates") {
-                Text("Installed version ${BuildConfig.VERSION_NAME}", color = Color.LightGray)
-                if (updateStatus.isNotBlank()) Text(updateStatus, color = Color(0xFFFFEB91))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { checkForUpdates() }, enabled = !updateChecking && !updateDownloading) { Text("Check for updates") }
-                    if (availableUpdate != null) Button(onClick = { downloadUpdate() }, enabled = !updateDownloading) { Text("Download and install") }
-                    availableUpdate?.let { available -> Button(onClick = {
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.apkUrl))) }
-                            .onFailure { updateStatus = "Could not open a browser for the APK" }
-                    }) { Text("Open APK in browser") } }
-                    if (downloadedUpdate != null) Button(onClick = { installDownloadedUpdate() }) { Text("Install downloaded update") }
-                }
-                Text("The app checks when opened. Android may ask you to allow and confirm installation.", color = Color.LightGray)
-            }
+            UpdateSettingsCard()
             SettingsCard("Playback") {
             Text("Buffer size · ${bufferPreset.label}", color = Color.LightGray)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

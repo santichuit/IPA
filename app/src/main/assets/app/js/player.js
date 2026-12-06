@@ -153,6 +153,8 @@
         // Samsung's player says one failure two or three times (an error, then the prepare failing): one try (#27: the five
         // tries were used up in 8 s)
         if (retrying === c || c.failed) return;               // and once given up, the rest of its errors are not said again
+        if (c.opts.live && global.APLAndroid && global.APLAndroid.ipaAutoReconnect &&
+            !global.APLAndroid.ipaAutoReconnect()) { fail(why); return; }
         // another address is waiting for this video (a replay's other format): given up at once, the other one is tried
         if (c.opts && c.opts.quickFail) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
         var held = refusedConn(why) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;

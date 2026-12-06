@@ -43,6 +43,18 @@
     }
 
     /* ---------- categories ---------- */
+    function countryOf(category) {
+        var name = TV.smart.fold(category.raw || category.name);
+        if (/\b(argentina|argentino|argentinian)\b/.test(name)) return "ARG";
+        if (/\b(israel|israeli|hebrew)\b/.test(name) || /ישראל|עברית/.test(category.raw || category.name)) return "IL";
+        return category.grp || "";
+    }
+    function countryCategories() {
+        var catalog = D.catalog();
+        return (catalog ? catalog.live.cats : []).filter(function (c) {
+            return !c.off && (!c.adult || TV.pref("showAdult"));
+        });
+    }
     function categories() {
         var cat = D.catalog(), adult = TV.pref("showAdult");
         var countryIds = TV.pref("liveCountries") || [];
@@ -54,9 +66,10 @@
         ];
         D.chanGroups().forEach(function (g) { list.push({ id: "grp:" + g.id, name: g.name, count: g.ids.length, mine: true }); });   // your own groups
         (cat ? cat.live.cats : []).forEach(function (c) { if ((adult || !c.adult) && !c.off) { list.push(c); list[3].count += c.count; } });
-        list[0].count = (cat ? cat.live.cats : []).filter(function (c) { return countryIds.indexOf(c.grp) >= 0 && !c.off && (adult || !c.adult); }).reduce(function (n, c) { return n + c.count; }, 0);
+        list[0].count = (cat ? cat.live.cats : []).filter(function (c) { return countryIds.indexOf(countryOf(c)) >= 0 && !c.off && (adult || !c.adult); }).reduce(function (n, c) { return n + c.count; }, 0);
         // first: every category in a list (a big account has hundreds: too many to scroll through here)
         list.unshift({ id: "pick", name: T("Categories"), count: 0 });
+        list.splice(2, 0, { id: "countries-settings", name: T("Choose Countries") });
         return list;
     }
     /* Every category of your channels in a vertical list, by country or region when there are many.
@@ -112,15 +125,14 @@
     }
     function loadCategory(keepId) {
         var c = cats[catIndex];
-        if (!c || c.id === "pick") return;
+        if (!c || c.id === "pick" || c.id === "countries-settings") return;
         TV.setPref("liveCat", c.id);
         var countryIds = TV.pref("liveCountries") || [];
         var items = c.id === "mycountries" ? countryIds.reduce(function (a, g) {
-            return a.concat(D.catalog().live.cats.filter(function (x) { return x.grp === g && !x.off; }).reduce(function (b, x) { return b.concat(D.channelsIn(x.id)); }, []));
+            return a.concat(countryCategories().filter(function (x) { return countryOf(x) === g; }).reduce(function (b, x) { return b.concat(D.channelsIn(x.id)); }, []));
         }, []) : D.channelsIn(c.id), idx = 0;
         if (c.id === "mycountries") {
             var uniq = {}; items = items.filter(function (x) { if (uniq[x.id]) return false; uniq[x.id] = 1; return true; });
-            items.sort(function (a, b) { return (a.country || "").localeCompare(b.country || "") || (a.num || 0) - (b.num || 0); });
         }
         var want = keepId || (playing && playing.id);
         if (want) for (var i = 0; i < items.length; i++) if (items[i].id === want || (items[i].variants && items[i].variants.some(function (v) { return v.id === want; }))) { idx = i; break; }
@@ -135,25 +147,28 @@
         schedulePreview(cards.current());
     }
 
-    function chooseCountries() {
-        var cat = D.catalog(), groups = {}, selected = TV.pref("liveCountries") || [];
-        (cat ? cat.live.cats : []).forEach(function (c) {
-            if (!c.grp || c.off || c.adult && !TV.pref("showAdult")) return;
-            groups[c.grp] = groups[c.grp] || { name: D.groupLabel(c.grp), count: 0 };
-            groups[c.grp].count += c.count;
+    function chooseCountries(focusId) {
+        var groups = {}, selected = TV.pref("liveCountries") || [];
+        countryCategories().forEach(function (c) {
+            var id = countryOf(c);
+            if (!id || id.indexOf("srv:") === 0) return;
+            if (!groups[id]) groups[id] = { name: id === "ARG" ? T("Argentina") : D.groupLabel(id), count: 0 };
+            groups[id].count += c.count;
         });
         var entries = Object.keys(groups).sort(function (a, b) { return groups[a].name.localeCompare(groups[b].name); }).map(function (id) {
-            return { label: groups[id].name + " · " + groups[id].count, check: selected.indexOf(id) >= 0, run: function () {
+            return { label: groups[id].name + " · " + groups[id].count, check: selected.indexOf(id) >= 0, focus: id === focusId, run: function () {
                 var now = TV.pref("liveCountries") || [], at = now.indexOf(id);
                 if (at >= 0) now.splice(at, 1); else now.push(id);
                 TV.setPref("liveCountries", now);
-                cats = categories(); buildChips();
-                var atMine = cats.findIndex(function (x) { return x.id === "mycountries"; });
-                if (atMine >= 0) { catIndex = atMine; zone = "cards"; loadCategory(); paintChips(); }
-                chooseCountries();
+                if (visible) {
+                    cats = categories(); buildChips();
+                    catIndex = cats.findIndex(function (x) { return x.id === "mycountries"; });
+                    zone = "chips"; loadCategory(); paintChips();
+                }
+                chooseCountries(id);
             } };
         });
-        TV.menu(T("My Countries"), [{ label: T("Done"), focus: true, run: function () {} }].concat(entries));
+        TV.menu(T("My Countries"), [{ label: T("Done"), focus: !focusId }].concat(entries));
     }
 
     /* ---------- channel cards ---------- */
@@ -460,10 +475,11 @@
             document.body.classList.add("in-live");
             cats = categories();
             buildChips();
-            var want = TV.pref("liveCat");
+            var want = (TV.pref("liveCountries") || []).length ? "mycountries" : TV.pref("liveCat");
             if (want === "fav" && !D.favIds().length) want = null;
             var mineIndex = cats.findIndex(function (c) { return c.id === "mycountries"; });
-            catIndex = mineIndex >= 0 && (TV.pref("liveCountries") || []).length ? mineIndex : D.favIds().length ? 2 : Math.min(5, cats.length - 1);
+            catIndex = (TV.pref("liveCountries") || []).length ? mineIndex :
+                cats.findIndex(function (c) { return c.id === (D.favIds().length ? "fav" : "all"); });
             for (var i = 0; i < cats.length; i++) if (cats[i].id === want) { catIndex = i; break; }
             zone = "cards";
             paintChips();
@@ -514,7 +530,10 @@
             return false;
         },
         ok: function () {
-            if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "mycountries" && !(TV.pref("liveCountries") || []).length) { chooseCountries(); return; }
+            if (zone === "chips" && cats[catIndex] &&
+                (cats[catIndex].id === "countries-settings" || (cats[catIndex].id === "mycountries" && !(TV.pref("liveCountries") || []).length))) {
+                chooseCountries(); return;
+            }
             if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "pick") {
                 var cur = TV.pref("liveCat");
                 pickCategory(cur, function (c) {
@@ -530,6 +549,7 @@
         },
         canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !!(cats[catIndex] && (cats[catIndex].kind || cats[catIndex].mine)); },
         longOk: function () {
+            if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "mycountries") { chooseCountries(); return; }
             if (zone === "chips" && cats[catIndex] && cats[catIndex].mine) { groupChipMenu(cats[catIndex]); return; }
             if (zone === "chips") {                 // OK held on a category: hide it, or its whole country
                 TV.categoryMenu(cats[catIndex], function () {
@@ -686,5 +706,5 @@
         TV.toast(T("Picture frozen: switching to {quality}", { quality: next.q || T("Standard") }));
         playChannel(next, rect);
     };
-    TV.live = { play: fullScreen, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, guideMenu: guideMenu };
+    TV.live = { play: fullScreen, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, chooseCountries: chooseCountries, guideMenu: guideMenu };
 })(window);

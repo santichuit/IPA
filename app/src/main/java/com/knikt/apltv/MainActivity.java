@@ -391,8 +391,22 @@ public class MainActivity extends Activity {
             return dev.personaliptv.AplCatalogMigration.favorites(MainActivity.this);
         }
         @JavascriptInterface public void ipaOpenSettings() {
+            openIptvScreen("open_settings");
+        }
+        @JavascriptInterface public void ipaCheckForUpdates() {
+            openIptvScreen("open_updates");
+        }
+        @JavascriptInterface public void ipaOpenFootballGuide() { openIptvScreen("open_football"); }
+        @JavascriptInterface public void ipaOpenOriginalPlayer() { openIptvScreen("open_original"); }
+        private void openIptvScreen(String screen) {
             runOnUiThread(() -> startActivity(new Intent(MainActivity.this, dev.personaliptv.MainActivity.class)
-                    .putExtra("open_settings", true)));
+                    .putExtra(screen, true)));
+        }
+        @JavascriptInterface public boolean ipaAutoReconnect() {
+            return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("auto_reconnect", true);
+        }
+        @JavascriptInterface public void ipaSetAutoReconnect(boolean enabled) {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("auto_reconnect", enabled).apply();
         }
         @JavascriptInterface public String ipaRecordings() { return recorder.library(); }
         @JavascriptInterface public String ipaRecordingAddress(String id) { return recorder.playbackAddress(id); }

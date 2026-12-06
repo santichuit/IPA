@@ -51,20 +51,24 @@
     function ownLibrary(s) { return s.type === "jellyfin" || s.type === "plex" || s.type === "stremio" || s.type === "free"; }
     function typeIcon(s) { return s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
     function mainPage() {
-        var rows = [{ section: T("Playlists") }];
-        D.sources().forEach(function (s) {
-            rows.push({ label: s.name, value: fmtCount(s), acc: "chevron", icon: typeIcon(s),
-                desc: typeLabel(s) + (s.error ? "\n" + s.error : "") + (s.at ? "\n" + T("Updated {d}", { d: new Date(s.at).toLocaleString(TV.locale) }) : "") +
-                      (s.account && s.account.exp ? "\n" + T("Subscription ends {d}", { d: new Date(s.account.exp).toLocaleDateString(TV.locale) }) : ""),
-                run: function () { push(sourcePage(s.id)); } });
-        });
-        if (D.sources().length) rows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
-            run: function () { push(editPhonePage()); } });
-        rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
-        rows.push({ section: T("Playback") });
+        var rows = [];
+        if (TV.ANDROID) {
+            var android = global.APLAndroid;
+            rows.push({ label: T("Check for Updates"), value: apkVersion(), icon: "refresh", run: function () { android.ipaCheckForUpdates(); } });
+            rows.push({ label: T("My Countries"), acc: "chevron", run: function () { TV.live.chooseCountries(); } });
+            rows.push({ label: T("Personal IPTV Settings"), acc: "chevron",
+                desc: T("TV / Phone mode, playback logs, guide, playlist and recording settings."),
+                run: function () { android.ipaOpenSettings(); } });
+            rows.push({ label: T("Personal IPTV Player"), acc: "chevron",
+                desc: T("Opens the player with Phone mode, diagnostics and the international football guide."),
+                run: function () { android.ipaOpenOriginalPlayer(); } });
+        }
         if (TV.ANDROID) {
             var presets = { FAST: "Low latency", BALANCED: "Balanced", STABLE: "Stable", ADAPTIVE: "Adaptive" };
             var preset = global.APLAndroid.ipaBufferPreset();
+            var reconnect = global.APLAndroid.ipaAutoReconnect();
+            rows.push({ label: T("Auto Reconnect"), value: T(reconnect ? "On" : "Off"),
+                run: function () { global.APLAndroid.ipaSetAutoReconnect(!reconnect); redraw(); } });
             rows.push({ label: T("Live Buffer"), value: T(presets[preset]), acc: "chevron",
                 desc: T("Applies the next time a live channel opens."),
                 run: function () {
@@ -76,6 +80,17 @@
                     }));
                 } });
         }
+        rows.push({ section: T("Playlists") });
+        D.sources().forEach(function (s) {
+            rows.push({ label: s.name, value: fmtCount(s), acc: "chevron", icon: typeIcon(s),
+                desc: typeLabel(s) + (s.error ? "\n" + s.error : "") + (s.at ? "\n" + T("Updated {d}", { d: new Date(s.at).toLocaleString(TV.locale) }) : "") +
+                      (s.account && s.account.exp ? "\n" + T("Subscription ends {d}", { d: new Date(s.account.exp).toLocaleDateString(TV.locale) }) : ""),
+                run: function () { push(sourcePage(s.id)); } });
+        });
+        if (D.sources().length) rows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
+            run: function () { push(editPhonePage()); } });
+        rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
+        rows.push({ section: T("Playback") });
         rows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
         rows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
         rows.push(toggleRow(T("Sort the Categories"), "tidyCats", T("Your screen's language first, adult ones last. Off: the order of your playlist."), function () { D.rebuild(); }));
@@ -202,10 +217,6 @@
                 if (code) items.push({ label: T("Turn Off"), danger: true, run: function () { TV.voice.setRelayCode(""); redraw(); } });
                 TV.menu(T("Alexa Skill"), items);
             } });
-        rows.push({ section: T("Updates") });
-        rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () {
-            global.APLAndroid.ipaCheckForUpdates();
-        } });
         rows.push({ section: T("About") });
         if (TV.ipaDvr) rows.push({ label: T("Recordings"), acc: "chevron", run: TV.ipaDvr.library });
         rows.push({ label: T("Refresh All Playlists"), icon: "refresh", run: function () { refreshAll(); } });
