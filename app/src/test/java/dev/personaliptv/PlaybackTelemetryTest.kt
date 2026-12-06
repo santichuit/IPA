@@ -15,6 +15,8 @@ class PlaybackTelemetryTest {
         assertTrue(PlaybackTelemetry.isSafe("Buffer preset: STABLE"))
         assertTrue(PlaybackTelemetry.isSafe(PlaybackHealthSnapshot(0, 17, 0, 8500,
             PlaybackSource.DIRECT, PlaybackTransport.WIFI, true, PlaybackLoadFailure.TIMEOUT, 2).event("stall")))
+        assertTrue(PlaybackTelemetry.isSafe(PlaybackHealthSnapshot(0, 2, 0, null,
+            PlaybackSource.DIRECT, PlaybackTransport.WIFI, true, PlaybackLoadFailure.NONE, 0).event("end")))
     }
 
     @Test fun rejectsProviderData() {
@@ -44,6 +46,10 @@ class PlaybackTelemetryTest {
         assertTrue(PlaybackTelemetry.isSafe("Playback window: received_bytes=12000 min_buffer=0s " +
             "max_buffer=12s max_loading_gap=8s dropped_frames=0"))
         assertTrue(PlaybackTelemetry.isSafe("Playback video: width=1920 height=1080 fps_x100=5000"))
+        assertTrue(PlaybackTelemetry.isSafe("Playback video decoder: name=OMX.amlogic.avc.decoder mime=video/avc"))
+        assertTrue(PlaybackTelemetry.isSafe("Playback video frames: rendered_total=4200 dropped_total=160"))
+        assertTrue(PlaybackTelemetry.isSafe("Video recovery completed: first_frame_ms=1800"))
+        assertFalse(PlaybackTelemetry.isSafe("Playback video decoder: name=https://example.test mime=video/avc"))
         assertTrue(PlaybackTelemetry.isSafe("Playback HTTP response: status=503"))
         assertFalse(PlaybackTelemetry.isSafe("Playback HTTP response: status=503 https://example.test"))
     }

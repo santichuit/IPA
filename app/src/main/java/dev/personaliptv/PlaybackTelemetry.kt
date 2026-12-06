@@ -27,7 +27,7 @@ object PlaybackTelemetry {
         Regex("Playback buffering"),
         Regex("Playback (started|resumed) after [0-9]+s"),
         Regex("Playback error: ERROR_CODE_[A-Z0-9_]+"),
-        Regex("Playback diagnostic: stage=(start|ready|stall|error) buffer=[0-9]+s " +
+        Regex("Playback diagnostic: stage=(start|ready|stall|error|end) buffer=[0-9]+s " +
             "byte_age=(unknown|[0-9]+s) incoming=[0-9]+kbps video=(unknown|[0-9]+kbps) " +
             "source=(direct|relay|local) " +
             "network=(wifi|ethernet|cellular|other|offline) validated=(true|false) " +
@@ -41,10 +41,13 @@ object PlaybackTelemetry {
         Regex("Playback window: received_bytes=[0-9]+ min_buffer=(unknown|[0-9]+s) " +
             "max_buffer=(unknown|[0-9]+s) max_loading_gap=(unknown|[0-9]+s) dropped_frames=[0-9]+"),
         Regex("Playback video: width=[0-9]+ height=[0-9]+ fps_x100=[0-9]+"),
+        Regex("Playback video decoder: name=[A-Za-z0-9._+-]{1,128} mime=video/[A-Za-z0-9._+-]{1,48}"),
+        Regex("Playback video frames: rendered_total=[0-9]+ dropped_total=[0-9]+"),
         Regex("Playback interruption: duration_ms=[0-9]+ outcome=(resumed|ended)"),
         Regex("Playback HTTP response: status=[45][0-9]{2}"),
         Regex("Video output stalled: duration_ms=[0-9]+ advanced_ms=[0-9]+ rendered_frames=[0-9]+"),
         Regex("Video recovery requested"),
+        Regex("Video recovery completed: first_frame_ms=[0-9]+"),
         Regex("First video frame rendered"),
         Regex("Guide refresh completed: matched_ids=[0-9]+ programmes=[0-9]+"),
         Regex("Guide refresh failed: (HTTP_[0-9]{3}|REDIRECT|WEB_PAGE|INVALID_HTTP|INVALID_XML|NO_MATCH|NETWORK|DNS|TIMEOUT|TLS)"),

@@ -39,9 +39,13 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "personal_iptv.d
         } finally { db.endTransaction() }
     }
 
-    fun channels(): List<Channel> {
+    fun channels(favoritesOnly: Boolean = false): List<Channel> {
         val result = ArrayList<Channel>()
-        readableDatabase.rawQuery("SELECT id,name,grp,tvg_id,logo,url,headers,favorite FROM channels ORDER BY grp COLLATE NOCASE,name COLLATE NOCASE", null).use { cursor ->
+        val where = if (favoritesOnly) "WHERE favorite=1" else ""
+        readableDatabase.rawQuery(
+            "SELECT id,name,grp,tvg_id,logo,url,headers,favorite FROM channels $where ORDER BY grp COLLATE NOCASE,name COLLATE NOCASE",
+            null
+        ).use { cursor ->
             while (cursor.moveToNext()) {
                 val json = JSONObject(cursor.getString(6))
                 val headers = json.keys().asSequence().associateWith { json.getString(it) }

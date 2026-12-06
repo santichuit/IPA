@@ -21,9 +21,7 @@
         <meta-data android:name="io.sentry.auto-init" android:value="false" />
         <activity android:name=".MainActivity" android:exported="true"
             android:supportsPictureInPicture="true"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
-            android:label="Personal IPTV" android:icon="@drawable/app_icon"
-            android:banner="@drawable/tv_banner">
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
@@ -33,6 +31,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name="com.knikt.apltv.MainActivity" android:exported="false"
+            android:theme="@style/AplTheme"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:windowSoftInputMode="adjustNothing" />
         <service android:name=".dvr.RecordingService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <service android:name=".data.PlaylistRefreshJob" android:exported="true"

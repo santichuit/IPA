@@ -12,6 +12,9 @@ enum class BufferPreset(val label: String, val minMs: Int, val maxMs: Int, val s
 }
 
 object PlaybackRecovery {
+    internal fun shouldRetryLiveEnd(playbackRequested: Boolean, attempts: Int): Boolean =
+        playbackRequested && attempts < 5
+
     // Give a new stream longer to start, but recover sooner after live playback has stopped.
     fun stallTimeoutMs(hasPlayed: Boolean): Long = if (hasPlayed) 15_000L else 30_000L
 

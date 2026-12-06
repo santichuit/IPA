@@ -1,0 +1,4 @@
+APL TV by Knikt (Gero Corp.)
+https://github.com/Knikt/APL-TV/tree/56127944fb38f2f57a63ef5299f2ffd2561054df
+MIT license in LICENSE. Inter Display licensed under fonts/Inter-OFL.txt.
+Android integration changes are maintained in Personal IPTV.

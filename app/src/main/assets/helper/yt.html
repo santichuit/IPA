@@ -1,0 +1,58 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=referrer content=strict-origin-when-cross-origin><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:fixed;left:0;top:0;width:100%;height:100%;border:0}</style></head><body><div id=p></div><script>(function ytScript() {
+    var m = /[?&]v=([A-Za-z0-9_-]{6,20})/.exec(location.search), v = m && m[1], pl = null, muted = false, started = false;
+    /* cue=1: made ready ahead, while you are still on the match's page (YouTube's player takes 3 s of the TV's
+       time to start, and the video stuttered through them); it plays at the first "play" */
+    var cue = /[?&]cue=1/.test(location.search), going = !cue, ticking = null;
+    // a screen that refuses sound without a press leaves the video unstarted (-1) or cued (5): muted then, the first
+    // OK gives the sound back. Still loading (3) is not that: waited for, up to 10 s
+    function watch() {
+        var waited = 0;
+        setTimeout(function check() {
+            if (started) return;
+            waited += 1000;
+            var s = pl.getPlayerState ? pl.getPlayerState() : -1;
+            if (waited < 3000 || (s === 3 && waited < 10000)) { setTimeout(check, 1000); return; }
+            pl.mute(); muted = true; pl.playVideo(); send({ muted: 1, note: "muted to start (state " + s + ")" });
+        }, 1000);
+        if (!ticking) ticking = setInterval(function () { if (pl && pl.getCurrentTime) send({ t: pl.getCurrentTime(), d: pl.getDuration(), state: pl.getPlayerState() }); }, 500);
+    }
+    function send(o) { o.apltvYt = 1; try { parent.postMessage(JSON.stringify(o), "*"); } catch (e) {} }
+    // YouTube's automatic subtitles off (they come back with the captions module, loaded once the video plays)
+    function noCaptions() {
+        try { pl.setOption("captions", "track", {}); } catch (x) {}
+        try { pl.unloadModule("captions"); pl.unloadModule("cc"); } catch (x) {}
+    }
+    window.onerror = function (msg) { send({ note: "script error " + msg }); };
+    send({ note: "page up" });
+    window.onYouTubeIframeAPIReady = function () {
+        send({ note: "YouTube's player loaded" });
+        if (!v) { send({ error: "no video" }); return; }
+        pl = new YT.Player("p", { width: "100%", height: "100%", videoId: v, host: "https://www.youtube-nocookie.com",
+            playerVars: { autoplay: cue ? 0 : 1, controls: 0, rel: 0, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0, fs: 0, disablekb: 1, modestbranding: 1, origin: location.origin },
+            events: {
+                onReady: function (e) {
+                    noCaptions();
+                    send({ ready: 1, d: e.target.getDuration() });
+                    if (going) { e.target.playVideo(); watch(); }
+                },
+                onApiChange: function () { noCaptions(); },
+                onStateChange: function (e) {
+                    if (e.data === 1 && !started) { started = true; noCaptions(); setTimeout(noCaptions, 1500); }
+                    send({ state: e.data });
+                },
+                onError: function (e) { send({ error: e.data }); }
+            } });
+    };
+    window.addEventListener("message", function (ev) {
+        var c; try { c = JSON.parse(ev.data); } catch (x) { return; }
+        if (!c || !c.apltvCmd) return;
+        if (!pl || !pl.getPlayerState) { if (c.apltvCmd === "play") going = true; return; }   // pressed before it was ready: it plays when ready
+        if (c.apltvCmd === "toggle") {
+            if (muted) { pl.unMute(); muted = false; send({ muted: 0 }); if (pl.getPlayerState() !== 1) pl.playVideo(); return; }
+            if (pl.getPlayerState() === 1) pl.pauseVideo(); else pl.playVideo();
+        } else if (c.apltvCmd === "play") { pl.playVideo(); if (!going) { going = true; watch(); } }
+        else if (c.apltvCmd === "pause") pl.pauseVideo();
+        else if (c.apltvCmd === "seek") pl.seekTo(Math.max(0, pl.getCurrentTime() + (+c.by || 0)), true);
+        else if (c.apltvCmd === "stop") pl.stopVideo();
+    });
+})();</script><script src='https://www.youtube.com/iframe_api'></script></body></html>

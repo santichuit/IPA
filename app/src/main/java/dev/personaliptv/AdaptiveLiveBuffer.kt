@@ -25,11 +25,13 @@ internal fun usesAdaptiveLiveBuffer(preset: BufferPreset, uri: String): Boolean 
 }
 
 @OptIn(UnstableApi::class)
-internal fun streamLoadControl(preset: BufferPreset, adaptive: Boolean, initialTarget: Int = 8): LoadControl {
+internal fun streamLoadControl(preset: BufferPreset, adaptive: Boolean, initialTarget: Int = 8,
+                               targetBufferBytes: Int? = null): LoadControl {
     val fixed = if (preset == BufferPreset.ADAPTIVE && !adaptive) BufferPreset.STABLE else preset
     val base = DefaultLoadControl.Builder()
         .setBufferDurationsMsForStreaming(fixed.minMs, fixed.maxMs, fixed.startMs, fixed.rebufferMs)
-        .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
+        .setPrioritizeTimeOverSizeThresholdsForStreaming(targetBufferBytes == null)
+        .apply { targetBufferBytes?.let(::setTargetBufferBytes) }
         .build()
     return if (adaptive) AdaptiveLiveBuffer(base, initialTarget) else base
 }

@@ -14,6 +14,7 @@ internal class PlaybackSessionMonitor(
     private val player: ExoPlayer,
     private val health: PlaybackHealthTracker,
     private val adaptiveBuffer: AdaptiveLiveBuffer?,
+    private val videoRecoveryStartedAt: Long?,
     private val emit: (String) -> Unit
 ) {
     private val continuity = PlaybackContinuity()
@@ -24,6 +25,7 @@ internal class PlaybackSessionMonitor(
     private var interruptionSince: Long? = null
     private var wasBuffering = false
     private var reportedFirstFrame = false
+    private var reportedDecoder: String? = null
     private var observedTarget = adaptiveBuffer?.targetSeconds
     private var reportAt = SystemClock.elapsedRealtime() + REPORT_INTERVAL_MS
     private var reportedBytes = 0L
@@ -83,6 +85,9 @@ internal class PlaybackSessionMonitor(
         if (reportedFirstFrame) return
         reportedFirstFrame = true
         emit("First video frame rendered")
+        videoRecoveryStartedAt?.let {
+            emit("Video recovery completed: first_frame_ms=${(SystemClock.elapsedRealtime() - it).coerceAtLeast(0)}")
+        }
     }
 
     fun poll(recovering: Boolean = false): PlaybackHealthSnapshot {
@@ -95,6 +100,7 @@ internal class PlaybackSessionMonitor(
             ((bytes - firstBytes) * 8 / (now - firstMs)).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
         val sample = snapshot()
         onEvents(recovering)
+        reportDecoder()
         if (player.isPlaying || interruptionSince != null) {
             minBuffer = minOf(minBuffer ?: sample.bufferedSeconds, sample.bufferedSeconds)
             maxBuffer = maxOf(maxBuffer ?: sample.bufferedSeconds, sample.bufferedSeconds)
@@ -137,6 +143,11 @@ internal class PlaybackSessionMonitor(
             emit("Playback window: received_bytes=${bytes - reportedBytes} min_buffer=${seconds(minBuffer)} " +
                 "max_buffer=${seconds(maxBuffer)} max_loading_gap=${seconds(maxLoadingGap)} " +
                 "dropped_frames=${dropped - reportedDropped}")
+            player.videoDecoderCounters?.let { counters ->
+                counters.ensureUpdated()
+                emit("Playback video frames: rendered_total=${counters.renderedOutputBufferCount.coerceAtLeast(0)} " +
+                    "dropped_total=${counters.droppedBufferCount.coerceAtLeast(0)}")
+            }
         }
         reportedBytes = bytes
         reportedDropped = dropped
@@ -152,7 +163,19 @@ internal class PlaybackSessionMonitor(
             "fps_x100=${(fps * 100).toInt()}")
     }
 
+    private fun reportDecoder() {
+        val name = health.videoDecoderName?.takeIf(DECODER_NAME::matches) ?: return
+        val mime = player.videoFormat?.sampleMimeType?.takeIf(VIDEO_MIME::matches) ?: return
+        val event = "Playback video decoder: name=$name mime=$mime"
+        if (event != reportedDecoder) {
+            reportedDecoder = event
+            emit(event)
+        }
+    }
+
     private companion object {
         const val REPORT_INTERVAL_MS = 300_000L
+        val DECODER_NAME = Regex("[A-Za-z0-9._+-]{1,128}")
+        val VIDEO_MIME = Regex("video/[A-Za-z0-9._+-]{1,48}")
     }
 }

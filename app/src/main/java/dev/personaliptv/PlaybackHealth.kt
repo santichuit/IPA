@@ -37,7 +37,7 @@ data class PlaybackHealthSnapshot(
     val droppedFrames: Long
 ) {
     fun event(stage: String): String {
-        require(stage in setOf("start", "ready", "stall", "error"))
+        require(stage in setOf("start", "ready", "stall", "error", "end"))
         return "Playback diagnostic: stage=$stage buffer=${bufferedSeconds.coerceIn(0, 3600)}s " +
             "byte_age=${byteAgeSeconds?.coerceIn(0, 3600)?.let { "${it}s" } ?: "unknown"} " +
             "incoming=${incomingKbps.coerceIn(0, 999999)}kbps " +
@@ -55,6 +55,8 @@ class PlaybackHealthTracker(private val context: Context, private val source: Pl
     private val lastLoadFailure = AtomicReference(PlaybackLoadFailure.NONE)
     private val lastLoadFailureAtMs = AtomicLong(0)
     private val droppedFrames = AtomicLong(0)
+    internal var videoDecoderName: String? = null
+        private set
 
     val transferListener = object : TransferListener {
         override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
@@ -79,6 +81,11 @@ class PlaybackHealthTracker(private val context: Context, private val source: Pl
 
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, frames: Int, elapsedMs: Long) {
             droppedFrames.addAndGet(frames.toLong().coerceAtLeast(0))
+        }
+
+        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
+                                               initializedTimestampMs: Long, initializationDurationMs: Long) {
+            videoDecoderName = decoderName
         }
     }
 

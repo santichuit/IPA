@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -80,7 +79,7 @@ class RecordingService : Service() {
         var row: Recording? = null
         var failed: String? = null
         try {
-            val root = DocumentFile.fromTreeUri(this, Uri.parse(treeUri)) ?: error("Recording folder unavailable")
+            val root = RecordingStorage.root(this, treeUri) ?: error("Recording folder unavailable")
             if (!root.canWrite()) error("Recording folder is read-only")
             val recordings = root.findFile("Recordings") ?: root.createDirectory("Recordings") ?: error("Cannot create recording directory")
             val folder = recordings.createDirectory(recordId) ?: error("Cannot create recording folder")
@@ -173,7 +172,8 @@ class RecordingService : Service() {
                     // A segment starts at a PAT so Media3 can discover its program map.
                     if (!pat) continue
                     sequence++
-                    segment = folder.createFile("video/mp2t", "part_%06d.ts".format(sequence)) ?: error("Storage write failed")
+                    segment = RecordingStorage.createFile(folder, "video/mp2t", "part_%06d.ts".format(sequence))
+                        ?: error("Storage write failed")
                     output = BufferedOutputStream(contentResolver.openOutputStream(segment!!.uri, "w") ?: error("Storage write failed"), 188 * 512)
                     segmentStart = now
                 }
@@ -197,7 +197,7 @@ class RecordingService : Service() {
     }
 
     private fun writeIndex(folder: DocumentFile, segments: List<Pair<DocumentFile, Long>>, ended: Boolean) {
-        val index = folder.findFile("index.m3u8") ?: folder.createFile("application/vnd.apple.mpegurl", "index.m3u8")
+        val index = folder.findFile("index.m3u8") ?: RecordingStorage.createFile(folder, "application/vnd.apple.mpegurl", "index.m3u8")
             ?: error("Cannot create recording index")
         val target = segments.maxOf { ((it.second + 999) / 1000).toInt() }.coerceAtLeast(1)
         val manifest = buildString {

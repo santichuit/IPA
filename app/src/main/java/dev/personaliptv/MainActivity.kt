@@ -79,7 +79,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -120,6 +119,7 @@ import dev.personaliptv.data.XtreamSource
 import dev.personaliptv.data.VideoResolution
 import dev.personaliptv.dvr.RecordingRuntime
 import dev.personaliptv.dvr.RecordingService
+import dev.personaliptv.dvr.RecordingStorage
 import java.text.DateFormat
 import java.util.Date
 import java.io.File
@@ -276,6 +276,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        if (isTv && intent.action == Intent.ACTION_MAIN) {
+            startActivity(Intent(this, com.knikt.apltv.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
+            return
+        }
+        if (intent.getBooleanExtra("open_settings", false)) screen = "Settings"
         db = AppDatabase(this)
         if (RecordingRuntime.channelId == null) db.reconcile()
         sourceInput = prefs.getString("playlist", "").orEmpty()
@@ -308,7 +316,6 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(emptyList())
         refreshLists()
         logEvent("App started")
-        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         val defaultMode = if (isTv) ViewingMode.TV else ViewingMode.PHONE
         viewingMode = ViewingMode.entries.firstOrNull { it.name == prefs.getString("viewing_mode", null) } ?: defaultMode
         setContent {
@@ -322,10 +329,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::db.isInitialized) refreshLists()
+        if (!::db.isInitialized) return
+        refreshLists()
         updatePlaylistStatus()
         PlaylistRefreshJob.schedule(this)
-        if (::db.isInitialized && System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6 * 60 * 60 * 1000L)
+        if (System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6 * 60 * 60 * 1000L)
             checkForUpdates(silent = true)
     }
 
@@ -925,8 +933,9 @@ class MainActivity : ComponentActivity() {
                     onPickFile = { pickPlaylist.launch(arrayOf("*/*")) })
                 selectedRecording != null -> {
                     val record = selectedRecording!!
-                    val root = remember(record.id) { DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(record.treeUri)) }
-                    val index = runCatching { root?.findFile("Recordings")?.findFile(record.id)?.findFile("index.m3u8") }.getOrNull()
+                    val index = remember(record.id) {
+                        runCatching { RecordingStorage.folder(this@MainActivity, record)?.findFile("index.m3u8") }.getOrNull()
+                    }
                     if (index == null) Text("Recording media is unavailable. Reconnect the storage device.", color = Color.White)
                     else PlayerScreen(index.uri.toString(), emptyMap(), true, record.channelName, compact, fullScreen, ::stopViewing)
                 }
@@ -1072,8 +1081,7 @@ class MainActivity : ComponentActivity() {
             Text("Delete ${record.channelName} recording?", color = Color.White)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(onClick = {
-                    val folder = DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(record.treeUri))
-                        ?.findFile("Recordings")?.findFile(record.id)
+                    val folder = RecordingStorage.folder(this@MainActivity, record)
                     if (folder?.delete() == true) { db.deleteRecording(record.id); refreshLists(); message = "Recording deleted" }
                     else message = "Could not delete recording from storage"
                     confirmDelete = null
@@ -1152,7 +1160,7 @@ class MainActivity : ComponentActivity() {
             Button(onClick = { autoReconnect = !autoReconnect; prefs.edit().putBoolean("auto_reconnect", autoReconnect).apply() }) {
                 Text(if (autoReconnect) "● Auto reconnect: On" else "Auto reconnect: Off")
             }
-            Text("Retries temporary network failures up to five times. Authentication or decoder failures need manual action.", color = Color.LightGray)
+            Text("Retries temporary network failures and unexpected live endings up to five times. Authentication or decoder failures need manual action.", color = Color.LightGray)
             }
             SettingsCard("Playback logs") {
             Text("Recent events stay on this device. Sentry receives playback diagnostics, channel labels, public IP and anonymous client ID.", color = Color.LightGray)
@@ -1286,7 +1294,7 @@ class MainActivity : ComponentActivity() {
             var replayWindow by remember(player) { mutableStateOf<LiveReplayWindow?>(null) }
             var retryAttempt by remember(player) { mutableIntStateOf(0) }
             var readySince by remember(player) { mutableStateOf<Long?>(null) }
-            var stallReconnectPending by remember(player) { mutableStateOf(false) }
+            var streamReconnectPending by remember(player) { mutableStateOf(false) }
             var hasPlayed by remember(player) { mutableStateOf(false) }
             var paused by remember(player) { mutableStateOf(false) }
             val emitPlayback = remember(player) {
@@ -1301,10 +1309,12 @@ class MainActivity : ComponentActivity() {
                 val emit: (String) -> Unit = { logEvent(it, sessionId, chosenPreset, logContext) }
                 emit
             }
-            val monitor = remember(player) { PlaybackSessionMonitor(player, health, adaptiveBuffer, emitPlayback) }
+            val monitor = remember(player) {
+                PlaybackSessionMonitor(player, health, adaptiveBuffer, videoRecovery.takePendingRecovery(), emitPlayback)
+            }
             val videoWatchdog = remember(player) { VideoOutputWatchdog(player) }
             var adaptiveTarget by remember(player) { mutableIntStateOf(adaptiveBuffer?.targetSeconds ?: 0) }
-            fun recovering() = !paused && (stallReconnectPending || (playbackError.isNotBlank() && retryAttempt > 0))
+            fun recovering() = !paused && (streamReconnectPending || (playbackError.isNotBlank() && retryAttempt > 0))
             fun rebuildPlayer() {
                 restartBufferTarget = adaptiveBuffer?.targetSeconds ?: 8
                 playerGeneration++
@@ -1315,7 +1325,7 @@ class MainActivity : ComponentActivity() {
                     paused = false
                     playbackError = ""
                     retryAttempt = 0
-                    stallReconnectPending = false
+                    streamReconnectPending = false
                     bufferStartedAt = null
                     player.stop()
                     player.prepare()
@@ -1341,12 +1351,24 @@ class MainActivity : ComponentActivity() {
                         playbackState = when (state) {
                             Player.STATE_BUFFERING -> "Buffering"
                             Player.STATE_READY -> "Playing"
-                            Player.STATE_ENDED -> "Ended"
+                            Player.STATE_ENDED -> if (isRecording) "Ended" else "Live stream ended"
                             else -> "Connecting"
                         }
                         if (state == Player.STATE_BUFFERING && bufferStartedAt == null) {
                             bufferStartedAt = System.currentTimeMillis()
                             if (hasPlayed) bufferEvents++
+                        }
+                        if (state == Player.STATE_ENDED && !isRecording) {
+                            val snapshot = monitor.snapshot()
+                            emitPlayback(snapshot.event("end"))
+                            bufferStartedAt = null
+                            if (autoReconnect && !streamReconnectPending && PlaybackRecovery.shouldRetryLiveEnd(
+                                    playbackRequested = !paused && player.playWhenReady, attempts = retryAttempt
+                                )) {
+                                adaptiveBuffer?.noteDepletion(snapshot.byteAgeSeconds ?: 0)
+                                streamReconnectPending = true
+                                retryAttempt++
+                            }
                         }
                         if (state == Player.STATE_READY) {
                             val started = bufferStartedAt
@@ -1403,10 +1425,10 @@ class MainActivity : ComponentActivity() {
                     healthSnapshot = snapshot
                     bufferedSeconds = snapshot.bufferedSeconds
                     adaptiveTarget = adaptiveBuffer?.targetSeconds ?: 0
-                    if (!isRecording) videoWatchdog.poll()?.let { gap ->
+                    if (!isRecording) videoWatchdog.poll(snapshot)?.let { gap ->
                         emitPlayback(gap.event())
                         emitPlayback(snapshot.event("stall"))
-                        if (autoReconnect && videoRecovery.take(SystemClock.elapsedRealtime()) && activePlayer === player) {
+                        if (autoReconnect && activePlayer === player && videoRecovery.take(SystemClock.elapsedRealtime())) {
                             emitPlayback("Video recovery requested")
                             rebuildPlayer()
                             return@LaunchedEffect
@@ -1423,7 +1445,7 @@ class MainActivity : ComponentActivity() {
                             adaptiveBuffer?.noteDepletion(snapshot.byteAgeSeconds ?: 0)
                         }
                         bufferStartedAt = null
-                        stallReconnectPending = true
+                        streamReconnectPending = true
                         retryAttempt++
                         emitPlayback("Buffer stalled; reconnect requested")
                         emitPlayback(snapshot.event("stall"))
@@ -1432,17 +1454,24 @@ class MainActivity : ComponentActivity() {
                     delay(1_000)
                 }
             }
-            LaunchedEffect(player, retryAttempt, stallReconnectPending, paused) {
-                if (!paused && retryAttempt > 0 && (playbackError.isNotBlank() || stallReconnectPending)) {
+            LaunchedEffect(player, retryAttempt, streamReconnectPending, paused) {
+                if (!paused && retryAttempt > 0 && (playbackError.isNotBlank() || streamReconnectPending)) {
                     val waitSeconds = listOf(2, 4, 8, 16, 30)[retryAttempt - 1]
                     playbackState = "Reconnecting in ${waitSeconds}s ($retryAttempt/5)"
                     emitPlayback("Reconnect attempt $retryAttempt scheduled")
                     delay(waitSeconds * 1_000L)
                     if (activePlayer !== player) return@LaunchedEffect
                     playbackError = ""
+                    if (player.playbackState == Player.STATE_ENDED) {
+                        // Open a fresh live source at its default position after EOF.
+                        player.currentMediaItem?.let { item ->
+                            player.stop()
+                            player.setMediaItem(item)
+                        }
+                    }
                     player.prepare()
                     player.playWhenReady = true
-                    stallReconnectPending = false
+                    streamReconnectPending = false
                 }
             }
             var controlsVisible by remember(uri) { mutableStateOf(true) }

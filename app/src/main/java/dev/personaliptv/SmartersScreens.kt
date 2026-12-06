@@ -344,7 +344,9 @@ internal fun TvPreviewPlayer(
         emit
     }
     val adaptiveBuffer = loadControl as? AdaptiveLiveBuffer
-    val monitor = remember(player) { PlaybackSessionMonitor(player, health, adaptiveBuffer, emitPlayback) }
+    val monitor = remember(player) {
+        PlaybackSessionMonitor(player, health, adaptiveBuffer, videoRecovery.takePendingRecovery(), emitPlayback)
+    }
     val videoWatchdog = remember(player) { VideoOutputWatchdog(player) }
     var failed by remember(player) { mutableStateOf(false) }
     DisposableEffect(player) {
@@ -381,7 +383,7 @@ internal fun TvPreviewPlayer(
     LaunchedEffect(player, recoverVideo) {
         while (true) {
             val snapshot = monitor.poll()
-            videoWatchdog.poll()?.let { gap ->
+            videoWatchdog.poll(snapshot)?.let { gap ->
                 emitPlayback(gap.event())
                 emitPlayback(snapshot.event("stall"))
                 if (recoverVideo && videoRecovery.take(SystemClock.elapsedRealtime())) {

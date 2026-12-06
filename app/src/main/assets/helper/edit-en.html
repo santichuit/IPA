@@ -1,0 +1,286 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font:17px -apple-system,BlinkMacSystemFont,'SF Pro Text',Roboto,sans-serif;background:#000;color:#fff;min-height:100vh;background:radial-gradient(120% 70% at 20% 0%,#1d2639 0%,#0b0d13 55%,#000 100%);padding:28px 20px 60px}h1{font-size:34px;font-weight:700;letter-spacing:-.5px;margin:18px 0 6px}h1 span{color:rgba(255,255,255,.6);font-weight:400}p.sub{color:rgba(255,255,255,.62);margin-bottom:26px;line-height:1.4}.seg{display:flex;background:rgba(118,118,128,.24);border-radius:12px;padding:3px;margin-bottom:22px}.seg button{flex:1;border:0;background:none;color:#fff;font:600 15px inherit;padding:10px 2px;border-radius:9px}.seg button.on{background:rgba(255,255,255,.9);color:#000}.card{background:rgba(255,255,255,.08);border-radius:16px;overflow:hidden;margin-bottom:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}label{display:block;padding:12px 16px 0;font-size:13px;color:rgba(255,255,255,.55);text-transform:uppercase;letter-spacing:.6px}input{width:100%;border:0;background:none;color:#fff;font:17px inherit;padding:6px 16px 14px;outline:none}.card+.card{margin-top:0}.row{border-top:1px solid rgba(255,255,255,.08)}.hint{font-size:14px;color:rgba(255,255,255,.5);margin:2px 4px 22px;line-height:1.4}button.go{width:100%;border:0;border-radius:14px;background:#fff;color:#000;font:600 18px inherit;padding:16px;margin-top:8px}button.go:disabled{opacity:.5}.msg{margin-top:16px;text-align:center;color:#ff6961}.done{text-align:center;padding-top:60px}.done .big{font-size:80px}.done h2{font-size:28px;margin:16px 0 8px}.done p{color:rgba(255,255,255,.65)}.hide{display:none}.r{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}.card>.r:first-child{border-top:0}.r .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r small{color:rgba(255,255,255,.5);font-size:13px;margin-left:4px}.r.off .n{opacity:.45}button.mv{border:0;background:rgba(255,255,255,.1);color:#fff;width:38px;height:34px;border-radius:9px;font-size:14px;flex:none}button.red{color:#ff6961}button.sw{border:0;width:51px;height:31px;border-radius:16px;background:rgba(120,120,128,.4);position:relative;flex:none}button.sw i{position:absolute;left:2px;top:2px;width:27px;height:27px;border-radius:14px;background:#fff;transition:left .15s}button.sw.on{background:#34c759}button.sw.on i{left:22px}button.sm{border:0;background:rgba(255,255,255,.12);color:#fff;font:600 14px inherit;padding:7px 10px;border-radius:9px;flex:none}button.add{display:block;width:100%;border:0;border-top:1px solid rgba(255,255,255,.08);background:none;color:#0a84ff;font:600 16px inherit;padding:13px 14px;text-align:left}button.go2{width:100%;border:0;border-radius:14px;background:rgba(255,255,255,.12);color:#fff;font:600 17px inherit;padding:14px;margin:6px 0 14px}.r.head{background:rgba(255,255,255,.05)}.bar{position:sticky;bottom:0;padding:16px 0 6px;background:linear-gradient(rgba(0,0,0,0),#000 35%)}.empty{padding:16px;color:rgba(255,255,255,.5);text-align:center}#kinds{margin-top:-8px}.ov{position:fixed;left:0;top:0;right:0;bottom:0;background:#0b0d13;overflow:auto;padding:16px 16px 40px;z-index:5}.ovh{display:flex;gap:8px;position:sticky;top:0;background:#0b0d13;padding-bottom:10px;z-index:1}.ovh input{flex:1;background:rgba(255,255,255,.1);border-radius:12px;padding:12px 14px}.r.pick .ck{color:#0a84ff;font-size:20px;width:28px;text-align:center;flex:none}.r.pick.on .ck{color:#34c759}.hd{flex:none;width:40px;height:36px;margin-right:-6px;display:flex;align-items:center;justify-content:center;font-size:26px;line-height:1;color:rgba(255,255,255,.5);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab}.card.dragging{overflow:visible}.dragging .r{transition:transform .15s}.r.drag{position:relative;z-index:5;transition:none;background:#2a2e38;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.65)}.bar{z-index:6}.r .sc{flex:none;width:24px;height:24px;border-radius:12px;border:2px solid rgba(255,255,255,.35);position:relative}.r.sel{background:rgba(10,132,255,.2)}.r.sel .sc{background:#0a84ff;border-color:#0a84ff}.r.sel .sc:after{content:'';position:absolute;left:6px;top:2px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}input.find{display:block;background:rgba(255,255,255,.1);border-radius:12px;padding:12px 14px;margin:0 0 12px;-webkit-appearance:none}.selbox{background:#1f232c;border-radius:16px;padding:10px;margin-bottom:10px;box-shadow:0 -4px 24px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.1)}.selbar{display:flex;align-items:center;gap:8px}.selbar span{flex:1;font-size:15px;line-height:1.3;color:rgba(255,255,255,.9);padding-left:6px}.selacts{display:flex;gap:8px;margin-top:10px}.selacts button{flex:1;padding:12px 4px;background:rgba(255,255,255,.14)}@keyframes fl{from{background:rgba(52,199,89,.4)}to{background:rgba(52,199,89,0)}}.r.flash{animation:fl 1.8s ease-out}.bulk{display:flex;gap:8px;margin:0 0 8px}.bulk button{flex:1;padding:11px 4px}.cnt{font-size:13px;color:rgba(255,255,255,.5);margin:0 0 10px 4px}.placing .r{box-shadow:inset 3px 0 0 #0a84ff}.placing .r.sel{opacity:.45;box-shadow:none}.placing .sw,.placing .hd{pointer-events:none;opacity:.35}.r .n2{overflow:hidden;text-overflow:ellipsis}.r .n2 small{display:block;margin:2px 0 0;overflow:hidden;text-overflow:ellipsis}</style></head><body><div id=app></div><script>var K="__APLTV_TOKEN__",L={"sub":"Hide or move your categories, make your groups of channels, order your favorites, rename or hide channels. Then send it all to the TV.","cats":"Categories","groups":"Groups","favs":"Favorites","live":"TV","movies":"Movies","series":"Series","catsHint":"The switch hides or shows a category everywhere on the TV; Hide all / Show all do the whole list, or just what your search finds (“ar”, “adult”…). Hold ≡ and drag to move one, or tap categories to select them, then move, hide or show them all at once.","none":"Nothing here.","groupsHint":"Your own lists of channels, shown in Live TV and the Guide after Favorites. Hold ≡ and drag to move a channel.","rename":"Rename","del":"Delete","addChans":"Add channels","newGroup":"New group","favsHint":"Your favorite channels, in the order the TV shows them. Hold ≡ and drag to move one.","noChans":"No channels yet.","search":"Search a channel","done":"Done","noMatch":"No channel with this name.","groupName":"Name of the group","delGroup":"Delete the group “{name}”?","send":"Send to the TV","sent":"Sent!","sentHow":"Look at your TV: your changes are there.","again":"Keep editing","expired":"This code has expired","expiredHow":"On the TV, open APL TV › Settings › Edit on Your Phone, then scan the new code.","noAnswer":"The TV did not answer. Is the phone on the same Wi-Fi?","error":"Something went wrong. Scan the code again.","loading":"Loading your playlist…","findCat":"Search a category","noCat":"No category with this name.","sel1":"1 selected","seln":"{n} selected","toTop":"To the top","toBottom":"To the bottom","moveAfter":"Put after…","placeHint":"Now tap the category they should come after.","cancel":"Cancel","hideAll":"Hide all","showAll":"Show all","hideN":"Hide these {n}","showN":"Show these {n}","hideSel":"Hide","showSel":"Show","shownOf":"{n} of {t} shown on the TV","names":"Channels","namesHint":"Give a channel the name you want: the TV shows it everywhere (Live TV, the guide, search, Continue) and keeps it when your playlist updates. Leave it empty to get the provider's name back. Hide takes a channel out of Live TV, the guide and search; your favorites and groups keep it.","hideCh":"Hide","showCh":"Show","hiddenCh":"Hidden","renamed":"Renamed","findChan":"Search a channel to rename or hide","newName":"Name of the channel","was":"was {name}","reset":"Provider's name","typeMore":"Type a few letters of the channel."};(function editScript() {
+    var D = null, tab = "cats", kind = "live", picker = null, byId = {}, filter = "", placing = false, drag = null, nameQ = "";
+    var app = document.getElementById("app");
+    function $(id) { return document.getElementById(id); }
+    function h(v) { return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]; }); }
+    function fold(v) { v = String(v || "").toLowerCase(); return v.normalize ? v.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : v; }
+    function seg(id, items, cur) { return "<div class=seg id=" + id + ">" + items.map(function (it) { return "<button type=button data-v='" + it[0] + "' class='" + (it[0] === cur ? "on" : "") + "'>" + h(it[1]) + "</button>"; }).join("") + "</div>"; }
+    function listOf(l) { return l === "f" ? D.favs : D.groups[+l.slice(1)].ids; }
+    function cats() { return D.kinds[kind] || []; }
+    function selCount() { var n = 0; cats().forEach(function (c) { if (c.sel) n++; }); return n; }
+    function chanRows(ids, l) {
+        if (!ids.length) return "<div class=empty>" + h(L.noChans) + "</div>";
+        return ids.map(function (id, i) {
+            var c = byId[id];
+            return "<div class=r data-row=" + i + "><span class=n>" + h(c ? c[1] : id) + (c && c[2] ? " <small>" + h(c[2]) + "</small>" : "") + "</span>" +
+                "<button class='mv red' data-a=cdel data-l=" + l + " data-i=" + i + ">\u2715</button><span class=hd>\u2261</span></div>";
+        }).join("");
+    }
+    function draw() {
+        var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]], tab);
+        if (tab === "cats") {
+            html += seg("kinds", [["live", L.live], ["movies", L.movies], ["series", L.series]], kind) + "<p class=hint>" + h(L.catsHint) + "</p>";
+            if (cats().length > 8) html += "<input class=find id=find type=search placeholder='" + h(L.findCat) + "' value='" + h(filter) + "' autocomplete=off autocorrect=off autocapitalize=off>";
+            html += "<div class=bulk id=bulk></div><div class=cnt id=cnt></div><div class=card id=cats data-list=cats></div>";
+        } else if (tab === "groups") {
+            html += "<p class=hint>" + h(L.groupsHint) + "</p>";
+            D.groups.forEach(function (g, gi) {
+                html += "<div class=card data-list=g" + gi + "><div class='r head'><span class=n>" + h(g.name) + " <small>" + g.ids.length + "</small></span>" +
+                    "<button class=sm data-a=gren data-g=" + gi + ">" + h(L.rename) + "</button><button class='sm red' data-a=gdel data-g=" + gi + ">" + h(L.del) + "</button></div>" +
+                    chanRows(g.ids, "g" + gi) + "<button class=add data-a=gadd data-g=" + gi + ">+ " + h(L.addChans) + "</button></div>";
+            });
+            html += "<button class=go2 data-a=gnew>+ " + h(L.newGroup) + "</button>";
+        } else if (tab === "names") {
+            // your names: the ones renamed first, then a search for the one to rename (issue #6)
+            html += "<p class=hint>" + h(L.namesHint) + "</p>";
+            var ren = Object.keys(D.names).filter(function (id) { return byId[id]; });
+            if (ren.length) html += "<p class=cnt>" + h(L.renamed) + "</p><div class=card>" + ren.map(function (id) {
+                return "<div class=r><span class='n n2'>" + h(D.names[id]) + " <small>" + h(L.was.replace("{name}", byId[id][3] || byId[id][1])) + "</small></span>" +
+                    "<button class=sm data-a=nren data-id='" + h(id) + "'>" + h(L.rename) + "</button><button class='mv red' data-a=nreset data-id='" + h(id) + "'>\u2715</button></div>";
+            }).join("") + "</div>";
+            var hid = Object.keys(D.hid).filter(function (id) { return byId[id]; });
+            if (hid.length) html += "<p class=cnt>" + h(L.hiddenCh) + "</p><div class=card>" + hid.map(function (id) {
+                return "<div class='r off'><span class='n n2'>" + h(D.names[id] || byId[id][1]) + " <small>" + h(byId[id][2]) + "</small></span>" +
+                    "<button class=sm data-a=nshow data-id='" + h(id) + "'>" + h(L.showCh) + "</button></div>";
+            }).join("") + "</div>";
+            html += "<input class=find id=nfind type=search placeholder='" + h(L.findChan) + "' value='" + h(nameQ) + "' autocomplete=off autocorrect=off autocapitalize=off><div id=nres></div>";
+        } else {
+            html += "<p class=hint>" + h(L.favsHint) + "</p><div class=card data-list=f>" + chanRows(D.favs, "f") + "<button class=add data-a=fadd>+ " + h(L.addChans) + "</button></div>";
+        }
+        html += "<div class=bar id=bar></div>";
+        app.innerHTML = html;
+        if (tab === "cats") { drawCats(); var f = $("find"); if (f) f.oninput = function () { filter = this.value; drawCats(); }; }
+        if (tab === "names") { drawNames(); var nf = $("nfind"); if (nf) nf.oninput = function () { nameQ = this.value; drawNames(); }; }
+        drawBar();
+    }
+    /* The channels found for a name (two letters at least): each with Rename */
+    function drawNames() {
+        var box = $("nres"), q = fold(nameQ).trim(), all = D.chans || [], out = [];
+        if (!box) return;
+        if (q.length < 2) { box.innerHTML = "<div class=empty>" + h(L.typeMore) + "</div>"; return; }
+        for (var i = 0; i < all.length && out.length < 80; i++) if (fold(all[i][1] + " " + (all[i][3] || "")).indexOf(q) >= 0) out.push(all[i]);
+        box.innerHTML = out.length ? "<div class=card>" + out.map(function (c) {
+            var mine = D.names[c[0]], off = !!D.hid[c[0]];
+            return "<div class='r" + (off ? " off" : "") + "'><span class='n n2'>" + h(mine || c[1]) + " <small>" + h(mine ? L.was.replace("{name}", c[3] || c[1]) : c[2]) + "</small></span>" +
+                "<button class=sm data-a=nren data-id='" + h(c[0]) + "'>" + h(L.rename) + "</button>" +
+                "<button class=sm data-a=" + (off ? "nshow" : "nhide") + " data-id='" + h(c[0]) + "'>" + h(off ? L.showCh : L.hideCh) + "</button></div>";
+        }).join("") + "</div>" : "<div class=empty>" + h(L.noMatch) + "</div>";
+    }
+    /* The categories of one kind: tap to select (several at once), the switch hides, the handle drags (not while searching) */
+    function drawCats() {
+        var box = $("cats"), list = cats(), q = fold(filter).trim(), out = "", shown = 0;
+        if (!box) return;
+        list.forEach(function (c, i) {
+            if (q && fold(c.name).indexOf(q) < 0) return;
+            shown++;
+            out += "<div class='r" + (c.off ? " off" : "") + (c.sel ? " sel" : "") + (c.flash ? " flash" : "") + "' data-row=" + i + ">" +
+                "<span class=sc data-a=sel data-i=" + i + "></span><span class=n data-a=sel data-i=" + i + ">" + h(c.name) + " <small>" + h(c.count) + "</small></span>" +
+                "<button class='sw" + (c.off ? "" : " on") + "' data-a=sw data-i=" + i + "><i></i></button>" + (q ? "" : "<span class=hd>\u2261</span>") + "</div>";
+        });
+        box.innerHTML = shown ? out : "<div class=empty>" + h(list.length ? L.noCat : L.none) + "</div>";
+        // hide or show the whole list, or what the search finds
+        var bulk = $("bulk"), cnt = $("cnt"), on = 0;
+        list.forEach(function (c) { if (!c.off) on++; });
+        if (bulk) bulk.innerHTML = list.length ? "<button class=sm data-a=hideall>" + h(q ? L.hideN.replace("{n}", shown) : L.hideAll) + "</button><button class=sm data-a=showall>" + h(q ? L.showN.replace("{n}", shown) : L.showAll) + "</button>" : "";
+        if (cnt) cnt.textContent = list.length ? L.shownOf.replace("{n}", on).replace("{t}", list.length) : "";
+        box.className = "card" + (placing ? " placing" : "");
+    }
+    function drawBar() {
+        var b = $("bar"), n = tab === "cats" ? selCount() : 0, top = "";
+        if (!b) return;
+        if (!n) placing = false;
+        if (placing) top = "<div class=selbox><div class=selbar><span>" + h(L.placeHint) + "</span><button class=sm data-a=pcancel>" + h(L.cancel) + "</button></div></div>";
+        else if (n) top = "<div class=selbox><div class=selbar><span>" + h((n === 1 ? L.sel1 : L.seln).replace("{n}", n)) + "</span><button class=sm data-a=sclear>" + h(L.cancel) + "</button></div>" +
+            "<div class=selacts><button class=sm data-a=stop>\u2191 " + h(L.toTop) + "</button><button class=sm data-a=sbottom>\u2193 " + h(L.toBottom) + "</button><button class=sm data-a=splace>" + h(L.moveAfter) + "</button></div>" +
+            "<div class=selacts><button class=sm data-a=shide>" + h(L.hideSel) + "</button><button class=sm data-a=sshow>" + h(L.showSel) + "</button></div></div>";
+        b.innerHTML = top + "<button class=go id=send data-a=send>" + h(L.send) + "</button><div class=msg id=msg></div>";
+    }
+    /* The selected categories, in their order: to the top, to the bottom, or right after another one */
+    function moveSel(where, after) {
+        var list = cats(), picked = [], rest = [];
+        list.forEach(function (c) { (c.sel ? picked : rest).push(c); });
+        if (!picked.length) return;
+        var k = where === "top" ? 0 : where === "bottom" ? rest.length : rest.indexOf(list[after]) + 1;
+        picked.forEach(function (c) { c.sel = false; c.flash = true; });
+        D.kinds[kind] = rest.slice(0, k).concat(picked, rest.slice(k));
+    }
+    /* What just moved flashes green, and comes into view if it is not */
+    function showMoved() {
+        var el = app.querySelector(".r.flash");
+        if (el) {
+            var r = el.getBoundingClientRect();
+            if (r.top < 70 || r.bottom > window.innerHeight - 170) { try { el.scrollIntoView({ block: "center" }); } catch (x) { el.scrollIntoView(); } }
+        }
+        if (D.kinds[kind]) D.kinds[kind].forEach(function (c) { c.flash = false; });
+    }
+
+    /* ---- dragging a row by its handle (categories, a group's channels, favorites). The page scrolls by itself near
+       the top and the bottom of the screen, so a category can go from the end of a long list to its start in one go. ---- */
+    function scrollY() { return window.pageYOffset || document.documentElement.scrollTop || 0; }
+    function point(e) { var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]); return t || e; }
+    function dragStart(e) {
+        if (drag || picker || placing) return;
+        var hd = e.target && e.target.closest ? e.target.closest(".hd") : null;
+        if (!hd) return;
+        var row = hd.parentNode, box = row.parentNode, rows = [].slice.call(box.querySelectorAll(".r[data-row]")), s = scrollY();
+        if (rows.length < 2 || !box.getAttribute("data-list")) return;
+        if (e.cancelable) e.preventDefault();
+        drag = { box: box, key: box.getAttribute("data-list"), row: row, rows: rows, from: rows.indexOf(row), y0: point(e).clientY, s0: s, h: row.offsetHeight,
+            mids: rows.map(function (r) { var b = r.getBoundingClientRect(); return b.top + s + b.height / 2; }) };
+        drag.to = drag.from; drag.y = drag.y0;
+        box.className += " dragging"; row.className += " drag";
+        drag.raf = requestAnimationFrame(tick);
+    }
+    function place() {
+        var d = drag, dy = d.y - d.y0 + scrollY() - d.s0, center = d.mids[d.from] + dy, to = 0, i;
+        d.row.style.transform = "translateY(" + dy + "px)";
+        for (i = 0; i < d.mids.length; i++) if (i !== d.from && d.mids[i] < center) to++;
+        if (to === d.to) return;
+        d.to = to;
+        for (i = 0; i < d.rows.length; i++) {
+            if (i === d.from) continue;
+            var sh = d.from < to && i > d.from && i <= to ? -d.h : d.from > to && i >= to && i < d.from ? d.h : 0;
+            d.rows[i].style.transform = sh ? "translateY(" + sh + "px)" : "";
+        }
+    }
+    // only once the finger goes toward an edge: a row taken near the bottom does not run away by itself
+    function tick() {
+        if (!drag) return;
+        var y = drag.y, bar = $("bar"), low = (bar ? bar.getBoundingClientRect().top : window.innerHeight - 100) - 30, v = 0;
+        if (y < 90 && y < drag.y0 - 8) v = -Math.min(32, Math.ceil((90 - y) / 3));
+        else if (y > low && y > drag.y0 + 8) v = Math.min(32, Math.ceil((y - low) / 3));
+        if (v) { window.scrollBy(0, v); place(); }
+        drag.raf = requestAnimationFrame(tick);
+    }
+    function dragMove(e) { if (!drag) return; if (e.cancelable) e.preventDefault(); drag.y = point(e).clientY; place(); }
+    function dragEnd() {
+        if (!drag) return;
+        var d = drag, list = d.key === "cats" ? cats() : listOf(d.key);
+        drag = null;
+        cancelAnimationFrame(d.raf);
+        if (d.to !== d.from && d.from >= 0) { var it = list.splice(d.from, 1)[0]; list.splice(d.to, 0, it); if (it && typeof it === "object") it.flash = true; }
+        draw();
+        showMoved();
+    }
+    if (window.PointerEvent) {
+        document.addEventListener("pointerdown", function (e) { if (!e.button) dragStart(e); });
+        document.addEventListener("pointermove", dragMove);
+        document.addEventListener("pointerup", dragEnd);
+        document.addEventListener("pointercancel", dragEnd);
+        // a finger on a handle never scrolls the page (older iPhones ignore touch-action)
+        document.addEventListener("touchstart", function (e) { if (e.target && e.target.closest && e.target.closest(".hd")) e.preventDefault(); }, { passive: false });
+        document.addEventListener("touchmove", function (e) { if (drag) e.preventDefault(); }, { passive: false });
+    } else {
+        document.addEventListener("touchstart", dragStart, { passive: false });
+        document.addEventListener("touchmove", dragMove, { passive: false });
+        document.addEventListener("touchend", dragEnd);
+        document.addEventListener("touchcancel", dragEnd);
+    }
+
+    function drawPicker() {
+        var q = fold(picker.q).trim(), list = listOf(picker.target), out = [], all = D.chans || [];
+        for (var i = 0; i < all.length && out.length < 150; i++) if (!q || fold(all[i][1]).indexOf(q) >= 0) out.push(all[i]);
+        $("res").innerHTML = (out.length ? "" : "<div class=empty>" + h(L.noMatch) + "</div>") + "<div class=card>" + out.map(function (c) {
+            var on = list.indexOf(c[0]) >= 0;
+            return "<div class='r pick" + (on ? " on" : "") + "' data-id='" + h(c[0]) + "'><span class=n>" + h(c[1]) + " <small>" + h(c[2]) + "</small></span><span class=ck>" + (on ? "\u2713" : "+") + "</span></div>";
+        }).join("") + "</div>";
+    }
+    function openPicker(target) {
+        picker = { target: target, q: "" };
+        var ov = document.createElement("div");
+        ov.className = "ov"; ov.id = "ov";
+        ov.innerHTML = "<div class=ovh><input id=q placeholder='" + h(L.search) + "' autocomplete=off autocorrect=off><button class=sm id=ovx data-a=pdone>" + h(L.done) + "</button></div><div id=res></div>";
+        document.body.appendChild(ov);
+        $("q").oninput = function () { picker.q = this.value; drawPicker(); };
+        drawPicker();
+        $("q").focus();
+    }
+    function closePicker() { var ov = $("ov"); if (ov) ov.parentNode.removeChild(ov); picker = null; draw(); }
+    function send() {
+        var b = { k: K, data: { kinds: {}, groups: D.groups, favs: D.favs, names: D.names, hidden: Object.keys(D.hid) } };
+        Object.keys(D.kinds).forEach(function (k) { b.data.kinds[k] = D.kinds[k].map(function (c) { return { key: c.key, off: !!c.off }; }); });
+        $("send").disabled = true; $("msg").textContent = "";
+        var x = new XMLHttpRequest();
+        x.open("POST", "/edit/save");
+        x.setRequestHeader("Content-Type", "application/json");
+        x.onload = function () {
+            if (x.status === 200) app.innerHTML = "<div class=done><div class=big>\u2713</div><h2>" + h(L.sent) + "</h2><p>" + h(L.sentHow) + "</p><br><button class=go2 data-a=again>" + h(L.again) + "</button></div>";
+            else { $("send").disabled = false; $("msg").textContent = x.status === 403 ? L.expired : L.noAnswer; }
+        };
+        x.onerror = function () { $("send").disabled = false; $("msg").textContent = L.noAnswer; };
+        x.send(JSON.stringify(b));
+    }
+    document.addEventListener("click", function (e) {
+        var t = e.target;
+        while (t && t.nodeType === 1 && !(t.getAttribute("data-a") || t.getAttribute("data-v") || t.getAttribute("data-id"))) t = t.parentNode;
+        var found = !!(t && t.nodeType === 1);
+        var a = found ? t.getAttribute("data-a") : null, v = found ? t.getAttribute("data-v") : null, id = found ? t.getAttribute("data-id") : null,
+            i = found ? +t.getAttribute("data-i") : -1, g = found ? +t.getAttribute("data-g") : -1, l = found ? t.getAttribute("data-l") : null;
+        if (picker) {
+            if (a === "pdone") { closePicker(); return; }
+            if (id !== null) { var pl = listOf(picker.target), k = pl.indexOf(id); if (k >= 0) pl.splice(k, 1); else pl.push(id); drawPicker(); }
+            return;
+        }
+        // "Put after...": the category tapped now is the one the selection goes after
+        if (placing && tab === "cats") {
+            if (a === "pcancel") { placing = false; drawCats(); drawBar(); return; }
+            var r = e.target;
+            while (r && r.nodeType === 1 && r.getAttribute("data-row") === null) r = r.parentNode;
+            if (r && r.nodeType === 1 && r.parentNode && r.parentNode.id === "cats") {
+                var at = +r.getAttribute("data-row"), c = cats()[at];
+                if (!c || c.sel) return;
+                moveSel("after", at); placing = false; filter = ""; draw(); showMoved();
+                return;
+            }
+            if (!v && a !== "send") return;
+            placing = false;
+        }
+        if (!found) return;
+        if (v) { if (t.parentNode.id === "tabs") tab = v; else { kind = v; filter = ""; } draw(); return; }
+        var cs = cats();
+        if (a === "sel") { if (cs[i]) cs[i].sel = !cs[i].sel; drawCats(); drawBar(); return; }
+        if (a === "sw") { if (cs[i]) cs[i].off = !cs[i].off; drawCats(); return; }
+        if (a === "hideall" || a === "showall") {
+            var fq = fold(filter).trim();
+            cs.forEach(function (x) { if (!fq || fold(x.name).indexOf(fq) >= 0) x.off = a === "hideall"; });
+            drawCats(); return;
+        }
+        if (a === "shide" || a === "sshow") { cs.forEach(function (x) { if (x.sel) { x.off = a === "shide"; x.sel = false; } }); drawCats(); drawBar(); return; }
+        if (a === "stop" || a === "sbottom") { moveSel(a === "stop" ? "top" : "bottom"); filter = ""; draw(); showMoved(); return; }
+        if (a === "splace") { placing = true; drawCats(); drawBar(); return; }
+        if (a === "sclear") { cs.forEach(function (x) { x.sel = false; }); drawCats(); drawBar(); return; }
+        if (a === "cdel") listOf(l).splice(i, 1);
+        else if (a === "gnew") { var nm = prompt(L.groupName, ""); if (nm && nm.trim()) D.groups.push({ id: "", name: nm.trim().slice(0, 40), ids: [] }); }
+        else if (a === "gren") { var nn = prompt(L.groupName, D.groups[g].name); if (nn && nn.trim()) D.groups[g].name = nn.trim().slice(0, 40); }
+        else if (a === "gdel") { if (confirm(L.delGroup.replace("{name}", D.groups[g].name))) D.groups.splice(g, 1); }
+        else if (a === "gadd") { openPicker("g" + g); return; }
+        else if (a === "nren" && id !== null) {
+            var c0 = byId[id], nv = prompt(L.newName, D.names[id] || (c0 ? c0[3] || c0[1] : ""));
+            if (nv === null) return;
+            nv = nv.replace(/\s+/g, " ").trim().slice(0, 60);
+            // the provider's own name typed back, or nothing: no name of yours
+            if (!nv || (c0 && nv === (c0[3] || c0[1]))) delete D.names[id]; else D.names[id] = nv;
+        }
+        else if (a === "nreset" && id !== null) delete D.names[id];
+        else if (a === "nhide" && id !== null) D.hid[id] = 1;
+        else if (a === "nshow" && id !== null) delete D.hid[id];
+        else if (a === "fadd") { openPicker("f"); return; }
+        else if (a === "send") { send(); return; }
+        else if (a !== "again") return;
+        draw();
+    });
+    app.innerHTML = "<div class=done><p>" + h(L.loading) + "</p></div>";
+    var x = new XMLHttpRequest();
+    x.open("GET", "/edit/data?k=" + encodeURIComponent(K));
+    x.onload = function () {
+        if (x.status !== 200) { app.innerHTML = "<div class=done><div class=big>\u231B</div><h2>" + h(L.expired) + "</h2><p>" + h(L.expiredHow) + "</p></div>"; return; }
+        try { D = JSON.parse(x.responseText); } catch (er) { D = null; }
+        if (!D || !D.kinds) { app.textContent = L.error; return; }
+        D.groups = D.groups || []; D.favs = D.favs || []; D.names = D.names && typeof D.names === "object" ? D.names : {};
+        D.hid = {}; (Array.isArray(D.hidden) ? D.hidden : []).forEach(function (id) { D.hid[id] = 1; });
+        (D.chans || []).forEach(function (c) { byId[c[0]] = c; });
+        draw();
+    };
+    x.onerror = function () { app.textContent = L.noAnswer; };
+    x.send();
+})();</script></body></html>
