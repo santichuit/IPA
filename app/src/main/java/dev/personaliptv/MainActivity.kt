@@ -277,7 +277,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        if (isTv && intent.action == Intent.ACTION_MAIN) {
+        if (isTv && savedInstanceState == null &&
+            (intent.action == Intent.ACTION_MAIN || intent.getBooleanExtra("open_settings", false))) {
             startActivity(Intent(this, com.knikt.apltv.MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             finish()
