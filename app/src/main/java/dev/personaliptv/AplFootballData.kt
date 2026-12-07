@@ -5,6 +5,9 @@ import dev.personaliptv.data.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.function.Consumer
 
 /** Supplies the APL Sports screen with the app's LiveSoccerTV fixtures and channel matches. */
@@ -14,6 +17,12 @@ object AplFootballData {
     @Volatile private var channels: List<Channel> = emptyList()
     @Volatile private var fetchedAt = 0L
     private val generation = AtomicLong()
+    private val worker = Executors.newFixedThreadPool(3) { task -> Thread(task, "apl-football-data").apply { isDaemon = true } }
+    private val enrichedMatches = ConcurrentHashMap<String, CompletableFuture<Pair<LiveMatch, String>>>()
+
+    private fun enrich(match: LiveMatch) = enrichedMatches.computeIfAbsent(match.id) {
+        CompletableFuture.supplyAsync({ client.enrich(match) }, worker)
+    }
 
     @JvmStatic fun fixtures(channelJson: String, callback: Consumer<String>) {
         val currentChannels = AplCatalogMigration.parseFootballChannels(channelJson)
@@ -22,7 +31,13 @@ object AplFootballData {
         Thread {
             runCatching { if (System.currentTimeMillis() - fetchedAt < 5 * 60_000L) SportsFeed(matches, "") else client.fetch() }
                 .onSuccess { feed ->
-                    if (generation.get() == token) { matches = feed.matches; fetchedAt = System.currentTimeMillis() }
+                    if (generation.get() == token) {
+                        matches = feed.matches; fetchedAt = System.currentTimeMillis()
+                        // Warm likely first selections while the fixture list is being rendered. A tap can
+                        // reuse the same in-flight request instead of waiting for a cold broadcaster lookup.
+                        enrichedMatches.clear()
+                        feed.matches.asSequence().take(3).forEach(::enrich)
+                    }
                     val json = JSONObject().put("type", "fixtures").put("warning", feed.warning)
                         .put("updatedAt", fetchedAt).put("matches", JSONArray().also { rows -> feed.matches.forEach { rows.put(matchJson(it)) } })
                     callback.accept(json.toString())
@@ -44,7 +59,7 @@ object AplFootballData {
         }.getOrDefault(emptyMap())
         Thread {
             runCatching {
-                val enriched = client.enrich(match)
+                val enriched = enrich(match).get()
                 val game = SportsMatcher.resolve(listOf(enriched.first), channelSnapshot, aliases).first()
                 JSONObject().put("type", "broadcasters").put("id", id).put("warning", enriched.second).put("stations", JSONArray().also { rows ->
                     game.stations.forEach { station ->

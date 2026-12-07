@@ -120,18 +120,17 @@
 .rec__empty { position: absolute; left: 88px; top: 320px; font-size: 30px; color: var(--dim); }
 
 /* APL-native football guide, backed by the same LiveSoccerTV match and playlist matcher as Personal IPTV. */
-.ipf { position: fixed; inset: 0; z-index: 60; display: none; padding: 38px 68px 54px; color: #fff; background: radial-gradient(120% 90% at 15% 0%, #233451 0%, #0c1527 64%, #091020 100%); }
+.ipf { position: absolute; inset: 0; z-index: 8; display: none; padding: 148px 4.2% 4%; color: #fff; background: transparent; }
 .ipf.is-open { display: block; }
-.ipf__top { height: 94px; display: flex; align-items: center; gap: 20px; border-bottom: 1px solid rgba(255,255,255,.16); }
-.ipf__top h1 { font-size: 39px; margin-right: auto; }
-.ipf__top button { height: 54px; padding: 0 25px; border: 1px solid #5b7c9a; border-radius: 28px; color: #fff; background: #19304a; font: inherit; font-size: 21px; }
-.ipf__top button:active { background: #2f6581; }
+.ipf__top { height: 82px; display: flex; align-items: center; gap: 20px; border-bottom: 1px solid rgba(255,255,255,.16); }
+.ipf__top h1 { font-size: 36px; margin-right: auto; }
+.ipf__top button { min-height: 56px; padding: 0 25px; color: #fff; font: inherit; font-size: 20px; cursor: pointer; }
 .ipf__source { font-size: 18px; color: var(--dim); }
-.ipf__layout { display: grid; grid-template-columns: minmax(520px, 42%) 1fr; gap: 26px; height: calc(100% - 104px); padding-top: 20px; }
+.ipf__layout { display: grid; grid-template-columns: minmax(440px, 38%) 1fr; gap: 22px; height: calc(100% - 90px); padding-top: 18px; }
 .ipf__matches, .ipf__detail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; scrollbar-width: thin; }
 .ipf__matches { padding: 0 12px 18px 4px; }
-.ipf__match { display: block; width: 100%; min-height: 102px; margin-bottom: 12px; padding: 15px 20px; border: 1px solid #34516e; border-radius: 18px; text-align: left; color: #fff; background: #142a43; font: inherit; }
-.ipf__match.is-selected { border-color: #69d6d1; background: #1a4059; }
+.ipf__match { display: block; width: 100%; min-height: 102px; margin-bottom: 12px; padding: 15px 20px; border: 1px solid rgba(255,255,255,.16); border-radius: 18px; text-align: left; color: #fff; background: rgba(255,255,255,.13); font: inherit; cursor: pointer; }
+.ipf__match.is-selected { border-color: #69d6d1; background: rgba(76,194,197,.26); }
 .ipf__match.is-focused, .ipf__channel.is-focused { outline: 3px solid #fff; outline-offset: 1px; }
 .ipf__meta { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 9px; font-size: 18px; color: #74d8d1; }
 .ipf__meta span { color: #ffd879; }

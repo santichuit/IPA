@@ -1433,7 +1433,7 @@
     function footballMount() {
         if (footballRoot) return;
         footballRoot = document.createElement("section"); footballRoot.className = "ipf";
-        footballRoot.innerHTML = "<div class='ipf__top'><button data-action='back'>‹ Sports</button><h1>Football · Today</h1><span class='ipf__source'>Fixtures & broadcasters · LiveSoccerTV</span><button data-action='countries'>" + (footballAllCountries ? "Selected countries" : "All countries") + "</button><button data-action='refresh'>Refresh</button></div>" +
+        footballRoot.innerHTML = "<div class='ipf__top'><h1>Football · Today</h1><span class='ipf__source'>Fixtures & broadcasters · LiveSoccerTV</span><button class='chip' data-action='countries'>" + (footballAllCountries ? "Selected countries" : "All countries") + "</button><button class='chip' data-action='refresh'>Refresh</button></div>" +
             "<div class='ipf__layout'><div class='ipf__matches' id='ipfMatches'></div><div class='ipf__detail' id='ipfDetail'></div></div>";
         footballRoot.addEventListener("click", function (e) {
             var action = e.target.closest("[data-action]");
@@ -1446,7 +1446,7 @@
         document.addEventListener("touchend", function (e) {
             if (footballRoot && footballRoot.classList.contains("is-open") && footballRoot.contains(e.target)) e.stopImmediatePropagation();
         }, true);
-        document.body.appendChild(footballRoot);
+        TV.$("v-sports").appendChild(footballRoot);
     }
     function footballStatus(text) {
         footballMount();
@@ -1513,7 +1513,17 @@
         var list = (D.catalog() && D.catalog().live.chans) || [];
         var channel = list.find(function (c) { return D.streamUrl(c) === url; });
         if (!channel) { TV.toast(T("This channel is no longer in your playlist."), true); return; }
-        closeFootball(); TV.live.playChannel(channel);
+        /* Keep the same full-screen player/OSD used by Live TV. The exact ordered match lineup is its
+           zap context, so Previous/Next cannot escape into Favorites or the full 2k channel catalog. */
+        var lineup = [], seen = {};
+        footballStations.forEach(function (station) {
+            station.channels.forEach(function (entry) {
+                var match = list.find(function (c) { return D.streamUrl(c) === entry.url; });
+                if (match && !seen[match.id]) { seen[match.id] = true; lineup.push(match); }
+            });
+        });
+        if (!lineup.some(function (c) { return c.id === channel.id; })) lineup.unshift(channel);
+        closeFootball(); TV.live.play(channel, lineup, true);
     }
     global.__ipaFootballEvent = function (raw) {
         var data; try { data = JSON.parse(raw); } catch (e) { return; }

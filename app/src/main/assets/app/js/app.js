@@ -23,10 +23,17 @@
         { id: "movies", label: T("Movies") },
         { id: "series", label: T("Series") },
         { id: "search", icon: "search", label: T("Search") },
+        { id: "browser", label: T("Browser") },
         { id: "settings", icon: "gear", label: T("Settings") }
     ];
     var TABS = BASE.slice(), mediaIds = "";
     var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null;
+    TV.views = TV.views || {};
+    TV.views.browser = {
+        show: function () { if (global.APLAndroid && global.APLAndroid.browserShow) global.APLAndroid.browserShow(true); },
+        hide: function () { if (global.APLAndroid && global.APLAndroid.browserShow) global.APLAndroid.browserShow(false); },
+        enter: function () {}, blur: function () {}, key: function () { return false; }, ok: function () {}
+    };
 
     /* The tabs, with one per media server (Plex, Jellyfin, Emby: js/library.js) after Series */
     function buildTabs() {

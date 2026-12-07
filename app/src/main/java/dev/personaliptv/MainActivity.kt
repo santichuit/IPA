@@ -2,7 +2,13 @@ package dev.personaliptv
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.app.PendingIntent
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.drawable.Icon
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -174,6 +180,33 @@ private fun PlayerAction(icon: String, label: String, modifier: Modifier = Modif
 }
 
 class MainActivity : ComponentActivity() {
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_PIP_PREVIOUS -> changeChannel(-1)
+                ACTION_PIP_NEXT -> changeChannel(1)
+                ACTION_PIP_RECORD -> selectedChannel?.let {
+                    if (RecordingRuntime.channelId == it.id) stopRecording() else startRecording(it)
+                    refreshPictureInPicture()
+                }
+                ACTION_PIP_FULLSCREEN -> {
+                    val reopen = Intent(this@MainActivity, MainActivity::class.java)
+                        .setAction(ACTION_PIP_FULLSCREEN)
+                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    startActivity(reopen)
+                }
+            }
+        }
+    }
+    private var pipReceiverRegistered = false
+    private val pipActions = listOf(ACTION_PIP_PREVIOUS, ACTION_PIP_NEXT, ACTION_PIP_RECORD, ACTION_PIP_FULLSCREEN)
+
+    companion object {
+        private const val ACTION_PIP_PREVIOUS = "dev.personaliptv.action.PIP_PREVIOUS"
+        private const val ACTION_PIP_NEXT = "dev.personaliptv.action.PIP_NEXT"
+        private const val ACTION_PIP_RECORD = "dev.personaliptv.action.PIP_RECORD"
+        private const val ACTION_PIP_FULLSCREEN = "dev.personaliptv.action.PIP_FULLSCREEN"
+    }
     private lateinit var db: AppDatabase
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private var channels by mutableStateOf<List<Channel>>(emptyList())
@@ -283,6 +316,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val filter = IntentFilter().apply { pipActions.forEach(::addAction) }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(pipReceiver, filter)
+        pipReceiverRegistered = true
         if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN) {
             startActivity(Intent(this, com.knikt.apltv.MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -363,6 +400,14 @@ class MainActivity : ComponentActivity() {
         prefs.registerOnSharedPreferenceChangeListener(playlistChanges)
     }
 
+    override fun onDestroy() {
+        if (pipReceiverRegistered) {
+            runCatching { unregisterReceiver(pipReceiver) }
+            pipReceiverRegistered = false
+        }
+        super.onDestroy()
+    }
+
     override fun onStop() {
         // A visible picture-in-picture activity remains started even after it loses focus.
         stopViewing()
@@ -374,6 +419,16 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT < 31 && canFloatLivePlayback()) {
             runCatching { enterPictureInPictureMode(pictureInPictureParams()) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_PIP_FULLSCREEN) {
+            floating = false
+            screen = "Live TV"
+            fullScreen = true
         }
     }
 
@@ -398,6 +453,21 @@ class MainActivity : ComponentActivity() {
     private fun pictureInPictureParams() = PictureInPictureParams.Builder()
         .setAspectRatio(Rational(16, 9)).apply {
             if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(canFloatLivePlayback())
+            if (Build.VERSION.SDK_INT >= 26 && selectedChannel != null) {
+                val context = this@MainActivity
+                fun action(action: String, icon: Int, label: String, requestCode: Int) = RemoteAction(
+                    Icon.createWithResource(context, icon), label, label,
+                    PendingIntent.getBroadcast(context, requestCode, Intent(action).setPackage(packageName),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                )
+                setActions(listOf(
+                    action(ACTION_PIP_PREVIOUS, android.R.drawable.ic_media_previous, "Previous", 2101),
+                    action(ACTION_PIP_NEXT, android.R.drawable.ic_media_next, "Next", 2102),
+                    action(ACTION_PIP_RECORD, if (RecordingRuntime.channelId == selectedChannel?.id) android.R.drawable.ic_media_pause else android.R.drawable.ic_menu_save,
+                        if (RecordingRuntime.channelId == selectedChannel?.id) "Stop recording" else "Record", 2103),
+                    action(ACTION_PIP_FULLSCREEN, android.R.drawable.ic_menu_view, "Full screen", 2104)
+                ))
+            }
         }.build()
 
     private fun refreshPictureInPicture() {
@@ -1657,6 +1727,10 @@ class MainActivity : ComponentActivity() {
                                             keepControls(); choosingSecondChannel = true
                                         }
                                         PlayerAction("▤", "Diagnostics", onFocus = keepControls) { keepControls(); showDiagnostics = !showDiagnostics }
+                                        if (canFloatLivePlayback()) PlayerAction("▣", "Floating mode", onFocus = keepControls) {
+                                            keepControls()
+                                            runCatching { enterPictureInPictureMode(pictureInPictureParams()) }
+                                        }
                                         PlayerAction("✕", "Exit", onFocus = keepControls) { onBack() }
                                     }
                                     if (replayWindow != null) {
@@ -1685,6 +1759,10 @@ class MainActivity : ComponentActivity() {
                         } else if (!immersive && !isTv) {
                             PlayerAction("⛶", "Full screen", modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
                                 fullScreen = true
+                            }
+                            if (canFloatLivePlayback()) PlayerAction("▣", "Floating mode",
+                                modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)) {
+                                runCatching { enterPictureInPictureMode(pictureInPictureParams()) }
                             }
                         }
                     } else if (immersive) {

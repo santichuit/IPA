@@ -25,6 +25,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.EditText;
+import android.widget.Button;
 import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
@@ -113,6 +116,7 @@ public class MainActivity extends Activity {
         });
         web = makePage();
         stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        makeBrowser();
         setContentView(root);
 
         player.attach(web);
@@ -128,6 +132,67 @@ public class MainActivity extends Activity {
         }
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private void makeBrowser() {
+        browserPanel = new FrameLayout(this);
+        browserPanel.setVisibility(View.GONE);
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(Color.BLACK);
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setBackgroundColor(Color.rgb(20, 32, 52));
+        browserAddress = new EditText(this);
+        browserAddress.setSingleLine(true);
+        browserAddress.setTextColor(Color.WHITE);
+        browserAddress.setHintTextColor(Color.LTGRAY);
+        browserAddress.setText("https://www.google.com/");
+        toolbar.addView(browserAddress, new LinearLayout.LayoutParams(0, 52, 1));
+        Button back = new Button(this); back.setText("‹");
+        back.setOnClickListener(v -> { if (browserWeb.canGoBack()) browserWeb.goBack(); });
+        Button forward = new Button(this); forward.setText("›");
+        forward.setOnClickListener(v -> { if (browserWeb.canGoForward()) browserWeb.goForward(); });
+        Button open = new Button(this); open.setText("Go");
+        open.setOnClickListener(v -> browserNavigate(browserAddress.getText().toString()));
+        toolbar.addView(back); toolbar.addView(forward); toolbar.addView(open);
+        browserAddress.setOnEditorActionListener((v, action, event) -> { browserNavigate(browserAddress.getText().toString()); return true; });
+        shell.addView(toolbar, new LinearLayout.LayoutParams(-1, 60));
+        browserWeb = new WebView(this);
+        WebSettings settings = browserWeb.getSettings();
+        settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false); settings.setSupportMultipleWindows(false);
+        settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browserWeb, false);
+        browserWeb.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String scheme = r.getUrl().getScheme();
+                return !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme));
+            }
+            @Override public void onPageFinished(WebView v, String url) { if (browserAddress != null) browserAddress.setText(url); }
+        });
+        browserWeb.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture, android.os.Message resultMsg) { return false; }
+        });
+        shell.addView(browserWeb, new LinearLayout.LayoutParams(-1, 0, 1));
+        browserPanel.addView(shell, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams panel = new FrameLayout.LayoutParams(-1, -1, Gravity.TOP);
+        panel.topMargin = Math.round(getResources().getDisplayMetrics().heightPixels * 0.13f);
+        stage.addView(browserPanel, panel);
+    }
+
+    private void browserNavigate(String input) {
+        if (browserWeb == null || input == null) return;
+        String value = input.trim();
+        if (value.isEmpty()) return;
+        if (!value.matches("(?i)^https?://.*")) value = value.contains(".") && !value.contains(" ") ? "https://" + value : "https://www.google.com/search?q=" + Uri.encode(value);
+        Uri uri = Uri.parse(value);
+        if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) return;
+        browserAddress.setText(value);
+        browserWeb.loadUrl(value);
+    }
+
     private void navigateBack() {
         if (typing) {
             endTyping(true, true);
@@ -141,6 +206,10 @@ public class MainActivity extends Activity {
 
     private static final String PAGE = "file:///android_asset/app/index.html";
     private FrameLayout stage;
+    private FrameLayout browserPanel;
+    private WebView browserWeb;
+    private EditText browserAddress;
+    private boolean browserStarted = false;
     private final Player[] tiles = new Player[4];
 
     private void closeTile(int index) {
@@ -386,6 +455,16 @@ public class MainActivity extends Activity {
 
     /* ---------- the page's link to Android ---------- */
     public class Bridge {
+        @JavascriptInterface public void browserShow(boolean show) {
+            runOnUiThread(() -> {
+                if (browserPanel == null) return;
+                browserPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+                if (show) {
+                    browserWeb.onResume();
+                    if (!browserStarted) { browserStarted = true; browserWeb.loadUrl("https://www.google.com/"); }
+                } else browserWeb.onPause();
+            });
+        }
         @JavascriptInterface public String platform() { return "android"; }
         @JavascriptInterface public String ipaSavedSource() {
             return dev.personaliptv.AplCatalogMigration.source(MainActivity.this);
@@ -578,6 +657,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        if (browserWeb != null) browserWeb.onPause();
         if (web == null) return;
         // APL Launcher's Top Shelf gets what you were just watching (js/app.js pushShelf)
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
@@ -623,6 +703,7 @@ public class MainActivity extends Activity {
         if (helper != null) helper.stop();
         closeTiles();
         if (player != null) player.release();
+        if (browserWeb != null) { browserWeb.stopLoading(); browserWeb.destroy(); }
         if (web != null) { web.removeJavascriptInterface("APLAndroid"); web.destroy(); }
         super.onDestroy();
     }
