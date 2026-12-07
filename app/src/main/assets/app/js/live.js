@@ -475,10 +475,12 @@
             document.body.classList.add("in-live");
             cats = categories();
             buildChips();
-            var want = (TV.pref("liveCountries") || []).length ? "mycountries" : TV.pref("liveCat");
+            var favoriteRoute = TV.shell && TV.shell.current() === "favorites";
+            var want = favoriteRoute ? "fav" : (TV.pref("liveCountries") || []).length ? "mycountries" : TV.pref("liveCat");
             if (want === "fav" && !D.favIds().length) want = null;
             var mineIndex = cats.findIndex(function (c) { return c.id === "mycountries"; });
-            catIndex = (TV.pref("liveCountries") || []).length ? mineIndex :
+            catIndex = favoriteRoute ? cats.findIndex(function (c) { return c.id === "fav"; }) :
+                (TV.pref("liveCountries") || []).length ? mineIndex :
                 cats.findIndex(function (c) { return c.id === (D.favIds().length ? "fav" : "all"); });
             for (var i = 0; i < cats.length; i++) if (cats[i].id === want) { catIndex = i; break; }
             zone = "cards";

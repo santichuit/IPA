@@ -18,7 +18,11 @@ object AplCatalogMigration {
 
     @JvmStatic
     fun stageFootballChannels(json: String) {
-        footballChannels = runCatching {
+        footballChannels = parseFootballChannels(json)
+    }
+
+    @JvmStatic
+    fun parseFootballChannels(json: String): List<Channel> = runCatching {
             val rows = JSONArray(json)
             buildList {
                 for (i in 0 until rows.length()) {
@@ -30,11 +34,10 @@ object AplCatalogMigration {
                     val headers = row.optString("userAgent").takeIf { it.isNotBlank() }
                         ?.let { mapOf("User-Agent" to it) }.orEmpty()
                     add(Channel(M3uParser.sha256("apl-football:$url"), name, row.optString("group"),
-                        row.optString("tvgId"), row.optString("logo"), url, headers))
+                        row.optString("tvgId"), row.optString("logo"), url, headers, row.optBoolean("favorite")))
                 }
             }
         }.getOrDefault(emptyList())
-    }
 
     fun takeFootballChannels(): List<Channel> = footballChannels.also { footballChannels = emptyList() }
 

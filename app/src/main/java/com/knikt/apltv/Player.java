@@ -494,6 +494,8 @@ final class Player {
         });
     }
 
+    boolean isPlaying() { return exo != null && exo.isPlaying(); }
+
     void restore() {
         ui.post(() -> {
             if (!suspended) return;

@@ -107,6 +107,47 @@
 /* A focused chip is white even when it is the current one */
 .chip.is-focused, .chip.is-current.is-focused, .lv__chips .chip.is-focused { background: #fff; color: #1c1c1e; }
 
+/* Personal IPTV recordings: a first-level APL page rather than a legacy Android screen. */
+.rec__title { position: absolute; left: 86px; top: 154px; font-size: 44px; font-weight: 700; }
+.rec__hint { position: absolute; left: 88px; top: 216px; font-size: 23px; color: var(--dim); }
+.rec__list { position: absolute; left: 80px; right: 80px; top: 286px; bottom: 60px; overflow: hidden; }
+.rec__rows { transition: transform 260ms var(--ease); }
+.rec__row { height: 118px; margin-bottom: 14px; padding: 18px 26px; border-radius: 22px; background: rgba(255,255,255,.12); display: flex; flex-direction: column; justify-content: center; gap: 7px; }
+.rec__row.is-focused { background: #f5f5f7; color: #1c1c1e; transform: scale(1.015); }
+.rec__name { font-size: 29px; font-weight: 650; }
+.rec__meta { font-size: 20px; color: var(--dim); }
+.rec__row.is-focused .rec__meta { color: #52525a; }
+.rec__empty { position: absolute; left: 88px; top: 320px; font-size: 30px; color: var(--dim); }
+
+/* APL-native football guide, backed by the same LiveSoccerTV match and playlist matcher as Personal IPTV. */
+.ipf { position: fixed; inset: 0; z-index: 60; display: none; padding: 38px 68px 54px; color: #fff; background: radial-gradient(120% 90% at 15% 0%, #233451 0%, #0c1527 64%, #091020 100%); }
+.ipf.is-open { display: block; }
+.ipf__top { height: 94px; display: flex; align-items: center; gap: 20px; border-bottom: 1px solid rgba(255,255,255,.16); }
+.ipf__top h1 { font-size: 39px; margin-right: auto; }
+.ipf__top button { height: 54px; padding: 0 25px; border: 1px solid #5b7c9a; border-radius: 28px; color: #fff; background: #19304a; font: inherit; font-size: 21px; }
+.ipf__top button:active { background: #2f6581; }
+.ipf__source { font-size: 18px; color: var(--dim); }
+.ipf__layout { display: grid; grid-template-columns: minmax(520px, 42%) 1fr; gap: 26px; height: calc(100% - 104px); padding-top: 20px; }
+.ipf__matches, .ipf__detail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; scrollbar-width: thin; }
+.ipf__matches { padding: 0 12px 18px 4px; }
+.ipf__match { display: block; width: 100%; min-height: 102px; margin-bottom: 12px; padding: 15px 20px; border: 1px solid #34516e; border-radius: 18px; text-align: left; color: #fff; background: #142a43; font: inherit; }
+.ipf__match.is-selected { border-color: #69d6d1; background: #1a4059; }
+.ipf__match.is-focused, .ipf__channel.is-focused { outline: 3px solid #fff; outline-offset: 1px; }
+.ipf__meta { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 9px; font-size: 18px; color: #74d8d1; }
+.ipf__meta span { color: #ffd879; }
+.ipf__match strong { display: block; font-size: 24px; }
+.ipf__detail { padding: 12px 12px 24px; }
+.ipf__detail h2 { margin: 0 0 22px; font-size: 31px; }
+.ipf__station { padding: 18px 0; border-top: 1px solid rgba(255,255,255,.14); }
+.ipf__station h3 { margin-bottom: 12px; font-size: 23px; color: #77dad4; }
+.ipf__station h3 small { font-size: 18px; color: var(--dim); font-weight: 400; }
+.ipf__channel { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 76px; margin: 8px 0; padding: 12px 18px; border: 1px solid #35526e; border-radius: 14px; text-align: left; color: #fff; background: #172e47; font: inherit; font-size: 21px; }
+.ipf__channel:active { background: #285d78; }
+.ipf__channel b { color: #74d8d1; }
+.ipf__channel span { display: flex; flex-direction: column; gap: 5px; }
+.ipf__channel small { font-size: 16px; color: var(--dim); }
+.ipf__none, .ipf__empty { padding: 24px 12px; color: var(--dim); font-size: 21px; line-height: 1.5; }
+
 /* ---------- 4. Motion, Apple TV style, moved by the graphics chip ----------
    Measured on the M8: a card that grows while it is part of its row makes the whole row be drawn again
    at every step of the move. So the focused card and its neighbours are separate layers in advance

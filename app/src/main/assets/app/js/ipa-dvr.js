@@ -76,7 +76,7 @@
             TV.alert({ title: TV.t("Delete Recording"), message: recording.name, buttons: [
                 { label: TV.t("Delete"), run: function () {
                     if (!bridge.ipaDeleteRecording(recording.id)) TV.toast(TV.t("Could not delete recording"), true);
-                    library();
+                    if (TV.shell && TV.shell.current() === "recordings") recordings.show(); else library();
                 } },
                 { label: TV.t("Cancel"), run: library }
             ] });
@@ -91,4 +91,46 @@
         TV.toast(TV.t("Stop the current recording before changing channels."), true);
         return false;
     } };
+
+    var root, list, rows, nav, hint, visible = false;
+    function render() {
+        if (!root) {
+            root = TV.$("v-recordings");
+            root.innerHTML = "<div class='rec__title'>" + TV.esc(TV.t("Recordings")) + "</div>" +
+                "<div class='rec__hint' id='recHint'></div><div class='rec__list'><div class='rec__rows' id='recRows'></div></div>";
+            list = TV.$("recRows"); hint = TV.$("recHint");
+        }
+        var records = [];
+        try { records = JSON.parse(bridge.ipaRecordings() || "[]"); } catch (e) {}
+        list.innerHTML = "";
+        if (!records.length) {
+            list.innerHTML = "<div class='rec__empty'>" + TV.esc(TV.t("No recordings yet. Start one from a live channel.")) + "</div>";
+            nav = null; hint.textContent = ""; return;
+        }
+        var tiles = [];
+        records.slice().reverse().forEach(function (recording) {
+            var row = document.createElement("div"); row.className = "rec__row";
+            row.innerHTML = "<div class='rec__name'>" + TV.esc(recording.name || TV.t("Recording")) + "</div>" +
+                "<div class='rec__meta'>" + TV.esc(new Date(recording.startedAt).toLocaleString(TV.locale)) + " · " +
+                TV.esc(recording.status === "RECORDING" ? TV.t("Recording now") : recording.playable ? TV.t("Ready to watch") : TV.t("Unavailable")) + "</div>";
+            list.appendChild(row); tiles.push(row);
+        });
+        nav = new TV.Nav({
+            onFocus: function (i, tile) { hint.textContent = records.slice().reverse()[i].playable ? TV.t("OK for playback and recording actions") : TV.t("This recording is not ready to play");
+                var y = tile.offsetTop - 170; list.style.transform = "translateY(" + (-Math.max(0, y)) + "px)"; },
+            onSelect: function (i) { recordingMenu(records.slice().reverse()[i]); }
+        });
+        nav.setTiles(tiles, 0);
+        if (!visible || TV.shell.focusOn() !== "view") nav.blur();
+    }
+    var recordings = {
+        show: function () { visible = true; TV.bg("", "dark"); render(); },
+        hide: function () { visible = false; },
+        enter: function () { if (nav) nav.refocus(); },
+        blur: function () { if (nav) nav.blur(); },
+        tap: function (target) { if (!nav) return false; var i = nav.tiles.findIndex(function (tile) { return tile.contains(target); }); if (i < 0) return false; nav.focus(i); nav.ok(); return true; },
+        key: function (code) { if (!nav) return code !== TV.KEY.UP; return nav.key(code); },
+        ok: function () { if (nav) nav.ok(); }
+    };
+    TV.views = TV.views || {}; TV.views.recordings = recordings;
 })(window);

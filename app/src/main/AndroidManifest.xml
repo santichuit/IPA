@@ -34,6 +34,7 @@
         <activity android:name="com.knikt.apltv.MainActivity" android:exported="false"
             android:theme="@style/AplTheme"
             android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
             android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
             android:windowSoftInputMode="adjustNothing" />

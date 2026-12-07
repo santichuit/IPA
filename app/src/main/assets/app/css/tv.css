@@ -51,7 +51,11 @@ html, body {
     -webkit-font-smoothing: antialiased;
     cursor: none;
     user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    overscroll-behavior: none;
 }
+.ime, input, textarea, select { touch-action: manipulation; -webkit-user-select: text; user-select: text; }
 body.is-preview { cursor: default; }
 .ime { position: fixed; left: -2000px; top: 0; width: 600px; height: 60px; opacity: 0; }
 
@@ -100,6 +104,8 @@ body.is-preview { cursor: default; }
 .tabs { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 6px; border-radius: 40px; white-space: nowrap; }
 .tab { position: relative; height: 60px; padding: 0 30px; border-radius: 30px; display: flex; align-items: center; gap: 10px; font-size: 27px; font-weight: 600; color: rgba(255,255,255,0.78); transition: transform 220ms var(--spring), background 160ms ease, color 160ms ease; }
 .tab svg { display: block; }
+.tabs--dense { left: 36px; right: 280px; max-width: none; transform: none; overflow: hidden; }
+.tabs--dense .tab { padding-left: 18px; padding-right: 18px; font-size: 23px; }
 .tab.is-current { background: rgba(255,255,255,0.16); color: #fff; }
 .tab.is-focused { background: var(--focus-bg); color: var(--focus-fg); transform: scale(1.08); box-shadow: 0 12px 30px rgba(0,0,0,0.35); z-index: 1; }
 .status { position: absolute; top: 50px; right: 42px; height: 60px; padding: 0 24px; border-radius: 30px; display: flex; align-items: center; }

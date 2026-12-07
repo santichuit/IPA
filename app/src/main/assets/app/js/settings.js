@@ -11,6 +11,26 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var root, heroIcon, heroDesc, listWrap, listEl, nav, pages = [], visible = false, pollTimer = null;
+    var apkUpdate = { label: "Check for APK updates", available: false, busy: false, ready: false };
+    global.__ipaUpdateEvent = function (raw) {
+        var event;
+        try { event = JSON.parse(raw); } catch (e) { return; }
+        if (event.type === "check") {
+            apkUpdate.available = !!event.available; apkUpdate.version = event.version || ""; apkUpdate.busy = false;
+            apkUpdate.label = event.available ? T("Version {v} available", { v: apkUpdate.version }) : T("Up to date");
+            TV.toast(apkUpdate.available ? apkUpdate.label : T("The app is up to date"));
+        } else if (event.type === "progress") {
+            apkUpdate.busy = true; apkUpdate.label = T("Downloading update… {n}%", { n: event.percent });
+        } else if (event.type === "downloaded") {
+            apkUpdate.busy = false; apkUpdate.ready = true; apkUpdate.label = T("Verified · ready to install");
+            TV.toast(T("Verified APK downloaded."));
+        } else if (event.type === "permission") {
+            apkUpdate.ready = true; apkUpdate.label = T("Allow installs from APL TV, then install here");
+        } else if (event.type === "error") {
+            apkUpdate.busy = false; apkUpdate.label = event.message || T("Update failed"); TV.toast(apkUpdate.label, true);
+        }
+        redraw();
+    };
 
     function build() {
         root = TV.$("v-settings");
@@ -54,14 +74,34 @@
         var rows = [];
         if (TV.ANDROID) {
             var android = global.APLAndroid;
-            rows.push({ label: T("Check for Updates"), value: apkVersion(), icon: "refresh", run: function () { android.ipaCheckForUpdates(); } });
+            rows.push({ label: T("Check for APK updates"), value: apkUpdate.label || apkVersion(), icon: "refresh", run: function () {
+                if (apkUpdate.busy) return;
+                apkUpdate.label = T("Checking…"); redraw(); android.ipaCheckForUpdates();
+            } });
+            if (apkUpdate.available) rows.push({ label: T("Download and install {v}", { v: apkUpdate.version }), value: apkUpdate.label,
+                icon: "download", run: function () { if (!apkUpdate.busy) { apkUpdate.busy = true; android.ipaDownloadUpdate(); redraw(); } } });
+            if (apkUpdate.ready) rows.push({ label: T("Install verified update"), value: apkUpdate.label, icon: "download",
+                run: function () { android.ipaInstallDownloadedUpdate(); } });
             rows.push({ label: T("My Countries"), acc: "chevron", run: function () { TV.live.chooseCountries(); } });
-            rows.push({ label: T("Personal IPTV Settings"), acc: "chevron",
-                desc: T("TV / Phone mode, playback logs, guide, playlist and recording settings."),
-                run: function () { android.ipaOpenSettings(); } });
-            rows.push({ label: T("Personal IPTV Player"), acc: "chevron",
-                desc: T("Opens the player with Phone mode, diagnostics and the international football guide."),
-                run: function () { android.ipaOpenOriginalPlayer(); } });
+            var mode = android.ipaViewingMode ? android.ipaViewingMode() : "TV";
+            rows.push({ label: T("When you leave the app"), value: mode === "PHONE" ? T("Phone · floating player") : T("TV · stop stream"), acc: "chevron",
+                desc: T("Phone keeps live video in a floating window. TV stops the stream when you leave."),
+                run: function () { TV.menu(T("When you leave the app"), [
+                    { label: T("TV · stop stream"), check: mode !== "PHONE", run: function () { android.ipaSetViewingMode("TV"); redraw(); } },
+                    { label: T("Phone · floating player"), check: mode === "PHONE", run: function () { android.ipaSetViewingMode("PHONE"); redraw(); } }
+                ]); } });
+            rows.push({ label: T("Live diagnostics"), acc: "chevron", desc: T("Current player buffer, video, network and playback state."), run: function () {
+                var report = "No player statistics are available.";
+                try { report = JSON.stringify(JSON.parse(android.stats()), null, 2); } catch (e) {}
+                TV.alert({ title: T("Live diagnostics"), message: report, buttons: [{ label: T("Close") }] });
+            } });
+            rows.push({ label: T("Playback logs"), acc: "chevron", desc: T("Recent playback events recorded on this device."), run: function () {
+                var entries = [];
+                try { entries = JSON.parse(android.ipaPlaybackLogs() || "[]"); } catch (e) {}
+                var report = entries.slice(-24).reverse().join("\n") || T("No playback logs yet.");
+                TV.alert({ title: T("Playback logs"), message: report, buttons: [{ label: T("Close") }, { label: T("Clear logs"), run: function () { android.ipaClearPlaybackLogs(); redraw(); } }] });
+            } });
+            if (TV.ipaDvr) rows.push({ label: T("Recordings"), acc: "chevron", desc: T("Watch or delete recordings made in APL TV."), run: TV.ipaDvr.library });
         }
         if (TV.ANDROID) {
             var presets = { FAST: "Low latency", BALANCED: "Balanced", STABLE: "Stable", ADAPTIVE: "Adaptive" };

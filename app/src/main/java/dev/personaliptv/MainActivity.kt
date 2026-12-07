@@ -276,6 +276,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val footballOnly get() = intent.getBooleanExtra("open_football", false)
+    private val aplSettingsOnly get() = intent.getBooleanExtra("open_settings", false) || intent.getBooleanExtra("open_updates", false)
     private var aplFootballChannels = emptyList<Channel>()
     private val updatesOnly get() = intent.getBooleanExtra("open_updates", false)
     private val settingsOnly get() = intent.getBooleanExtra("open_settings", false)
@@ -931,6 +932,7 @@ class MainActivity : ComponentActivity() {
                     stopPreview()
                     if (screen == "Settings") screen = "Sports" else finish()
                 }
+                aplSettingsOnly -> finish()
                 else -> { stopPreview(); screen = "Home" }
             }
         }
@@ -946,6 +948,7 @@ class MainActivity : ComponentActivity() {
                             stopPreview()
                             if (screen == "Settings") screen = "Sports" else finish()
                         }) { Text(if (screen == "Settings") "‹ Football" else "‹ Sports") }
+                        else if (aplSettingsOnly && browsing) Button(onClick = { finish() }) { Text("‹ APL TV") }
                         else if (isTv && browsing) Button(onClick = { screen = "Home" }) { Text("‹ Home") }
                         Text(if (browsing && footballOnly && screen == "Sports") "Football" else if (browsing) screen else "Now playing", color = Color.White, fontSize = if (compact) 22.sp else 28.sp)
                         Spacer(Modifier.weight(1f))

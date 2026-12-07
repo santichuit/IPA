@@ -2,11 +2,16 @@ package com.knikt.apltv;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.PackageManager;
+import android.provider.Settings;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Build;
+import android.util.Rational;
 import android.util.SparseIntArray;
 import android.webkit.WebResourceRequest;
 import android.view.Gravity;
@@ -20,6 +25,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
 
@@ -390,23 +396,32 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String ipaSavedFavorites() {
             return dev.personaliptv.AplCatalogMigration.favorites(MainActivity.this);
         }
-        @JavascriptInterface public void ipaOpenSettings() {
-            openIptvScreen("open_settings");
+        @JavascriptInterface public String ipaViewingMode() {
+            String fallback = getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK) ? "TV" : "PHONE";
+            return getSharedPreferences("settings", MODE_PRIVATE).getString("viewing_mode", fallback);
+        }
+        @JavascriptInterface public void ipaSetViewingMode(String mode) {
+            if ("TV".equals(mode) || "PHONE".equals(mode))
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putString("viewing_mode", mode).apply();
+        }
+        @JavascriptInterface public String ipaPlaybackLogs() {
+            return getSharedPreferences("settings", MODE_PRIVATE).getString("playback_log", "[]");
+        }
+        @JavascriptInterface public void ipaClearPlaybackLogs() {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().remove("playback_log").apply();
         }
         @JavascriptInterface public void ipaCheckForUpdates() {
-            openIptvScreen("open_updates");
+            dev.personaliptv.AplUpdateManager.check(MainActivity.this, MainActivity.this::updateEvent);
         }
-        @JavascriptInterface public void ipaOpenFootballWithChannels(String channels) {
-            runOnUiThread(() -> {
-                dev.personaliptv.AplCatalogMigration.stageFootballChannels(channels);
-                startActivity(new Intent(MainActivity.this, dev.personaliptv.MainActivity.class)
-                        .putExtra("open_football", true));
-            });
+        @JavascriptInterface public void ipaDownloadUpdate() {
+            dev.personaliptv.AplUpdateManager.download(MainActivity.this, MainActivity.this::updateEvent);
         }
-        @JavascriptInterface public void ipaOpenOriginalPlayer() { openIptvScreen("open_original"); }
-        private void openIptvScreen(String screen) {
-            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, dev.personaliptv.MainActivity.class)
-                    .putExtra(screen, true)));
+        @JavascriptInterface public void ipaInstallDownloadedUpdate() { installVerifiedUpdate(); }
+        @JavascriptInterface public void ipaFootballFixtures(String channels) {
+            dev.personaliptv.AplFootballData.fixtures(channels, MainActivity.this::footballEvent);
+        }
+        @JavascriptInterface public void ipaFootballBroadcasters(String id) {
+            dev.personaliptv.AplFootballData.broadcasters(MainActivity.this, id, MainActivity.this::footballEvent);
         }
         @JavascriptInterface public boolean ipaAutoReconnect() {
             return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("auto_reconnect", true);
@@ -528,12 +543,56 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void restore() { player.restore(); }
     }
 
+    private void updateEvent(String json) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("window.__ipaUpdateEvent&&window.__ipaUpdateEvent(" + JSONObject.quote(json) + ")", null);
+            try {
+                if ("downloaded".equals(new JSONObject(json).optString("type"))) installVerifiedUpdate();
+            } catch (org.json.JSONException ignored) { }
+        });
+    }
+
+    private void installVerifiedUpdate() {
+        try {
+            java.io.File apk = dev.personaliptv.AplUpdateManager.downloadedApk();
+            if (apk == null) throw new IllegalStateException("Verified APK is missing");
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                if (web != null) web.evaluateJavascript("window.__ipaUpdateEvent&&window.__ipaUpdateEvent(" + JSONObject.quote("{\"type\":\"permission\"}") + ")", null);
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".updates", apk);
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            android.util.Log.e("APLTV", "could not open verified update installer", e);
+            if (web != null) web.evaluateJavascript("window.__ipaUpdateEvent&&window.__ipaUpdateEvent(" + JSONObject.quote("{\"type\":\"error\",\"message\":\"Could not open Android installer\"}") + ")", null);
+        }
+    }
+
+    private void footballEvent(String json) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("window.__ipaFootballEvent&&window.__ipaFootballEvent(" + JSONObject.quote(json) + ")", null);
+        });
+    }
+
     @Override protected void onPause() {
         super.onPause();
         if (web == null) return;
         // APL Launcher's Top Shelf gets what you were just watching (js/app.js pushShelf)
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
         web.onPause();
+    }
+    @Override public void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= 26 && player != null && player.isPlaying() && "PHONE".equals(new Bridge().ipaViewingMode())) {
+            PictureInPictureParams params = new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build();
+            enterPictureInPictureMode(params);
+        }
+    }
+    @Override public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        if (web != null) web.setVisibility(inPip ? View.GONE : View.VISIBLE);
     }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
     @Override protected void onStop() {

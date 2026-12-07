@@ -14,10 +14,12 @@
     TV.VERSION = "1.4.17";
     TV.DONATE = "https://ko-fi.com/knikt";     // the Ko-fi page for donations (Settings > About, README, .github/FUNDING.yml)
     var BASE = [
-        { id: "home", label: T("Home") },
-        { id: "live", label: T("Live TV") },
-        { id: "guide", label: T("Guide") },
+        { id: "live", label: T("My Channels") },
+        { id: "favorites", label: T("Favorites") },
         { id: "sports", label: T("Sports") },
+        { id: "guide", label: T("Guide") },
+        { id: "recordings", label: T("Recordings") },
+        { id: "home", label: T("Home") },
         { id: "movies", label: T("Movies") },
         { id: "series", label: T("Series") },
         { id: "search", icon: "search", label: T("Search") },
@@ -39,6 +41,7 @@
         var after = base.map(function (t) { return t.id; }).indexOf("series") + 1;
         TABS = base.slice(0, after).concat(media, base.slice(after));
         var nav = TV.$("tabs");
+        nav.classList.toggle("tabs--dense", TABS.length > 8);
         nav.innerHTML = "";
         tabEls = TABS.map(function (t) {
             var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : esc(t.label));
@@ -51,8 +54,14 @@
             e.classList.toggle("is-focused", focusOn === "tabs" && i === tabIndex);
             e.classList.toggle("is-current", TABS[i].id === current);
         });
+        if (focusOn === "tabs" && tabEls[tabIndex] && TV.$("tabs").classList.contains("tabs--dense")) {
+            var nav = TV.$("tabs"), tab = tabEls[tabIndex], left = tab.offsetLeft, right = left + tab.offsetWidth;
+            if (left < nav.scrollLeft) nav.scrollLeft = left;
+            else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth;
+        }
     }
-    function viewOf(id) { return TV.views[id]; }
+    function routeView(id) { return id === "favorites" ? "live" : id; }
+    function viewOf(id) { return TV.views[routeView(id)]; }
 
     function go(id, enter) {
         var i = TABS.map(function (t) { return t.id; }).indexOf(id);
@@ -61,12 +70,12 @@
         if (current !== id) {
             if (current && viewOf(current)) viewOf(current).hide();
             document.querySelectorAll(".view").forEach(function (v) { v.classList.remove("is-on"); });
-            TV.$("v-" + id).classList.add("is-on");
+            TV.$("v-" + routeView(id)).classList.add("is-on");
             current = id;
             var t0 = Date.now();
             viewOf(id).show();
             if (TV.DEV) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.log("page " + id + " shown in " + (Date.now() - t0) + " ms"); }); });
-            if (id !== "live" && id !== "guide") TV.setPref("startTab", id === "settings" || id === "search" ? "home" : id);
+            if (id !== "live" && id !== "guide" && id !== "favorites") TV.setPref("startTab", id === "settings" || id === "search" ? "home" : id);
         }
         if (enter) toView(); else { focusOn = "tabs"; viewOf(id).blur(); }
         paintTabs();
@@ -149,12 +158,15 @@
     // The TV remote uses screen.key/ok; touch devices need a direct route into each view.
     var touchStart = null, lastSwipe = 0;
     global.addEventListener("touchstart", function (e) {
-        if (e.touches.length === 1) touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        touchStart = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
     }, { passive: true });
     global.addEventListener("touchend", function (e) {
-        if (!touchStart || !e.changedTouches.length || TV.topNav() !== screen) return;
-        var dx = e.changedTouches[0].clientX - touchStart.x, dy = e.changedTouches[0].clientY - touchStart.y;
+        if (!touchStart || !e.changedTouches.length) return;
+        var start = touchStart;
         touchStart = null;
+        if (document.querySelector(".ipf.is-open")) return;
+        if (TV.topNav() !== screen) return;
+        var dx = e.changedTouches[0].clientX - start.x, dy = e.changedTouches[0].clientY - start.y;
         if (Math.max(Math.abs(dx), Math.abs(dy)) < 45) return;
         lastSwipe = Date.now();
         if (focusOn !== "view") toView();
@@ -164,6 +176,7 @@
         for (var n = 0; n < steps; n++) screen.key(code);
         e.preventDefault();
     }, { passive: false });
+    global.addEventListener("touchcancel", function () { touchStart = null; }, { passive: true });
     global.addEventListener("click", function (e) {
         if (Date.now() - lastSwipe < 350) return;
         if (TV.topNav() !== screen) return; // dialogs and menus own their taps
@@ -332,7 +345,9 @@
             try { D.migrateIpaFavorites(); } catch (e) { TV.log("Personal IPTV favorites migration failed"); }
             var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
             var tab = TV.pref("startTab") || "home";
-            if (tab === "settings" || tab === "search" || !TV.views[tab] || !TABS.some(function (t) { return t.id === tab; })) tab = "home";
+            if (TV.ANDROID && tab === "home" && (TV.pref("liveCountries") || []).length) tab = "live";
+            if (tab === "settings" || tab === "search" || !TV.views[routeView(tab)] || !TABS.some(function (t) { return t.id === tab; }))
+                tab = TV.ANDROID && (TV.pref("liveCountries") || []).length ? "live" : "home";
             go(hasData ? tab : "home", !hasData || tab !== "home");
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {

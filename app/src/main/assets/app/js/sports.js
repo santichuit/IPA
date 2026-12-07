@@ -1417,22 +1417,123 @@
         TV.menu(T("Sports"), options);
     }
     function nativeFootball() {
-        return global.APLAndroid && global.APLAndroid.ipaOpenFootballWithChannels;
+        return global.APLAndroid && global.APLAndroid.ipaFootballFixtures && global.APLAndroid.ipaFootballBroadcasters;
     }
     var footballOpenedAt = 0;
+    var footballRoot = null, footballGames = [], footballSelected = null, footballStations = [], footballLoading = false, footballAllCountries = false;
+    var footballFocus = "matches", footballGameIndex = 0, footballChannelIndex = 0;
+    function footballChannels() {
+        var catalog = D.catalog();
+        return (catalog ? catalog.live.chans : []).filter(visibleChan).map(function (channel) {
+            var category = D.catOf(channel), url = D.streamUrl(channel);
+            return { name: channel.raw || channel.name, group: category.raw || category.name || "", tvgId: channel.epg || "",
+                logo: channel.logo || "", url: url, userAgent: TV.uaFor(url), favorite: D.isFav(channel.id) };
+        });
+    }
+    function footballMount() {
+        if (footballRoot) return;
+        footballRoot = document.createElement("section"); footballRoot.className = "ipf";
+        footballRoot.innerHTML = "<div class='ipf__top'><button data-action='back'>‹ Sports</button><h1>Football · Today</h1><span class='ipf__source'>Fixtures & broadcasters · LiveSoccerTV</span><button data-action='countries'>" + (footballAllCountries ? "Selected countries" : "All countries") + "</button><button data-action='refresh'>Refresh</button></div>" +
+            "<div class='ipf__layout'><div class='ipf__matches' id='ipfMatches'></div><div class='ipf__detail' id='ipfDetail'></div></div>";
+        footballRoot.addEventListener("click", function (e) {
+            var action = e.target.closest("[data-action]");
+            if (action) { e.stopPropagation(); if (action.dataset.action === "back") closeFootball(); else if (action.dataset.action === "countries") { footballAllCountries = !footballAllCountries; footballRoot.querySelector("[data-action='countries']").textContent = footballAllCountries ? "Selected countries" : "All countries"; renderFootballStations(); } else refreshFootball(); return; }
+            var channel = e.target.closest("[data-url]");
+            if (channel) { e.stopPropagation(); playFootballChannel(channel.dataset.url); return; }
+            var match = e.target.closest("[data-match]");
+            if (match) { e.stopPropagation(); selectFootballMatch(match.dataset.match); }
+        });
+        document.addEventListener("touchend", function (e) {
+            if (footballRoot && footballRoot.classList.contains("is-open") && footballRoot.contains(e.target)) e.stopImmediatePropagation();
+        }, true);
+        document.body.appendChild(footballRoot);
+    }
+    function footballStatus(text) {
+        footballMount();
+        var detail = footballRoot.querySelector("#ipfDetail");
+        detail.innerHTML = "<div class='ipf__empty'>" + esc(text) + "</div>";
+    }
+    function footballTime(game) {
+        if (game.phase === "LIVE") return "LIVE" + (game.minute ? " " + game.minute : "");
+        if (game.phase === "COMPLETED") return game.status || "Full time";
+        if (game.kickoff) return new Date(game.kickoff).toLocaleTimeString(TV.locale, { hour: "numeric", minute: "2-digit" });
+        return game.status || "Scheduled";
+    }
+    function renderFootball() {
+        footballMount();
+        var list = footballRoot.querySelector("#ipfMatches");
+        list.innerHTML = footballGames.length ? footballGames.map(function (g, index) {
+            var score = g.homeScore != null && g.awayScore != null ? g.homeScore + " : " + g.awayScore : "vs";
+            return "<button class='ipf__match" + (g.id === footballSelected ? " is-selected" : "") + (footballFocus === "matches" && index === footballGameIndex ? " is-focused" : "") + "' data-match='" + esc(g.id) + "'>" +
+                "<span class='ipf__meta'><b>" + esc(g.competition) + "</b><span>" + esc(footballTime(g)) + "</span></span>" +
+                "<strong>" + esc(g.home) + "　" + esc(score) + "　" + esc(g.away) + "</strong></button>";
+        }).join("") : "<div class='ipf__empty'>" + esc(footballLoading ? "Loading today's matches…" : "No football matches found for today.") + "</div>";
+        if (footballSelected) renderFootballStations();
+        else footballStatus(footballLoading ? "Loading today's matches…" : "Select a match to see its international broadcasters and channels in your playlist.");
+    }
+    function renderFootballStations() {
+        var game = footballGames.filter(function (g) { return g.id === footballSelected; })[0];
+        var detail = footballRoot.querySelector("#ipfDetail");
+        if (!game) { footballStatus("Select a match to see its channels."); return; }
+        if (footballLoading) { footballStatus("Loading international broadcasters…"); return; }
+        var stations = footballStations.filter(function (station) {
+            if (footballAllCountries || station.channels.length) return true;
+            var country = String(station.country || "").toLowerCase().replace(/\./g, "").trim();
+            return country === "israel" || country === "argentina" || country === "united states" || country === "usa" || country === "us";
+        });
+        if (!stations.length) {
+            detail.innerHTML = "<h2>" + esc(game.home + " vs " + game.away) + "</h2><div class='ipf__empty'>" +
+                (footballStations.length ? "No listings in Israel, Argentina, or the United States. Choose All countries to see every broadcaster." : "No broadcaster listings were returned for this match.") + "</div>";
+            return;
+        }
+        var html = "<h2>" + esc(game.home + " vs " + game.away) + "</h2>";
+        var channelOrder = 0;
+        stations.forEach(function (station) {
+            html += "<section class='ipf__station'><h3>" + esc(station.station) + " <small>· " + esc(station.country || "Country unknown") + "</small></h3>";
+            if (!station.channels.length) html += "<p class='ipf__none'>Not matched to a playlist channel</p>";
+            station.channels.forEach(function (channel) {
+                html += "<button class='ipf__channel" + (footballFocus === "channels" && channelOrder === footballChannelIndex ? " is-focused" : "") + "' data-url='" + esc(channel.url) + "'><b>▶</b><span>" + esc(channel.name) + "<small>" + esc(channel.quality) + " · " + esc(channel.confidence) + "</small></span></button>";
+                channelOrder++;
+            });
+            html += "</section>";
+        });
+        detail.innerHTML = html;
+    }
+    function selectFootballMatch(id) {
+        footballSelected = id; footballStations = []; footballLoading = true; footballFocus = "matches";
+        footballGameIndex = Math.max(0, footballGames.findIndex(function (g) { return g.id === id; }));
+        renderFootball(); global.APLAndroid.ipaFootballBroadcasters(id);
+    }
+    function refreshFootball() {
+        footballGames = []; footballSelected = null; footballStations = []; footballLoading = true; footballFocus = "matches";
+        renderFootball(); global.APLAndroid.ipaFootballFixtures(JSON.stringify(footballChannels()));
+    }
+    function closeFootball() { if (footballRoot) footballRoot.classList.remove("is-open"); footballSelected = null; footballStations = []; }
+    function playFootballChannel(url) {
+        var list = (D.catalog() && D.catalog().live.chans) || [];
+        var channel = list.find(function (c) { return D.streamUrl(c) === url; });
+        if (!channel) { TV.toast(T("This channel is no longer in your playlist."), true); return; }
+        closeFootball(); TV.live.playChannel(channel);
+    }
+    global.__ipaFootballEvent = function (raw) {
+        var data; try { data = JSON.parse(raw); } catch (e) { return; }
+        if (!footballRoot || !footballRoot.classList.contains("is-open")) return;
+        footballLoading = false;
+        if (data.type === "fixtures") { footballGames = data.matches || []; renderFootball(); }
+        else if (data.type === "broadcasters" && data.id === footballSelected) { footballStations = data.stations || []; renderFootballStations(); }
+        else if (data.type === "error") {
+            footballStatus(data.message || "Football data could not be loaded.");
+            if (!footballSelected) footballRoot.querySelector("#ipfMatches").innerHTML = "<div class='ipf__empty'>" + esc(data.message || "Football data could not be loaded.") + "</div>";
+        }
+    };
     function openFootball() {
         if (Date.now() - footballOpenedAt < 500) return;
         footballOpenedAt = Date.now();
-        var catalog = D.catalog();
-        var channels = (catalog ? catalog.live.chans : []).filter(visibleChan).map(function (channel) {
-            var category = D.catOf(channel), url = D.streamUrl(channel);
-            return {
-                name: channel.raw || channel.name, group: category.raw || category.name || "",
-                tvgId: channel.epg || "", logo: channel.logo || "", url: url,
-                userAgent: TV.uaFor(url)
-            };
-        });
-        global.APLAndroid.ipaOpenFootballWithChannels(JSON.stringify(channels));
+        footballMount(); footballRoot.classList.add("is-open");
+        footballGames = []; footballSelected = null; footballStations = []; footballLoading = true;
+        footballRoot.querySelector("#ipfDetail").innerHTML = "<div class='ipf__empty'>Loading today's matches…</div>";
+        footballRoot.querySelector("#ipfMatches").innerHTML = "<div class='ipf__empty'>Loading today's matches…</div>";
+        global.APLAndroid.ipaFootballFixtures(JSON.stringify(footballChannels()));
     }
     function chooseSport(id) {
         if (id === "soccer" && nativeFootball()) {
@@ -3099,6 +3200,7 @@
             }
         },
         blur: function () { zone = -1; paint(false); },
+        backHandled: function () { if (footballRoot && footballRoot.classList.contains("is-open")) { closeFootball(); return true; } return false; },
         tap: function (target) {
             if (chipNav) {
                 var b = chipNav.tiles.findIndex(function (c) { return c.contains(target); });
@@ -3118,6 +3220,33 @@
         },
         key: function (code) {
             var K = TV.KEY;
+            if (footballRoot && footballRoot.classList.contains("is-open")) {
+                if (TV.isBack(code)) { closeFootball(); return true; }
+                if (code === K.LEFT) { footballFocus = "matches"; renderFootball(); return true; }
+                if (code === K.RIGHT && footballSelected) { footballFocus = "channels"; footballChannelIndex = 0; renderFootballStations(); return true; }
+                if (code === K.UP || code === K.DOWN) {
+                    var step = code === K.UP ? -1 : 1;
+                    if (footballFocus === "matches" && footballGames.length) {
+                        footballGameIndex = Math.max(0, Math.min(footballGames.length - 1, footballGameIndex + step));
+                        var row = footballRoot.querySelectorAll(".ipf__match")[footballGameIndex];
+                        if (row) row.scrollIntoView({ block: "nearest" });
+                        renderFootball();
+                    } else if (footballFocus === "channels") {
+                        var n = footballRoot.querySelectorAll(".ipf__channel").length;
+                        footballChannelIndex = Math.max(0, Math.min(n - 1, footballChannelIndex + step));
+                        var channel = footballRoot.querySelectorAll(".ipf__channel")[footballChannelIndex];
+                        if (channel) channel.scrollIntoView({ block: "nearest" });
+                        renderFootballStations();
+                    }
+                    return true;
+                }
+                if (code === K.ENTER || code === K.OK) {
+                    if (footballFocus === "matches" && footballGames[footballGameIndex]) selectFootballMatch(footballGames[footballGameIndex].id);
+                    else { var ch = footballRoot.querySelectorAll(".ipf__channel")[footballChannelIndex]; if (ch) playFootballChannel(ch.dataset.url); }
+                    return true;
+                }
+                return true;
+            }
             if (code === K.UP) { if (zone === -1) return false; zone--; TV.sound.tick(); paint(true); return true; }
             if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }
             if (code === K.LEFT || code === K.RIGHT) {
@@ -3128,6 +3257,11 @@
             return false;
         },
         ok: function () {
+            if (footballRoot && footballRoot.classList.contains("is-open")) {
+                if (footballFocus === "matches" && footballGames[footballGameIndex]) selectFootballMatch(footballGames[footballGameIndex].id);
+                else { var ch = footballRoot.querySelectorAll(".ipf__channel")[footballChannelIndex]; if (ch) playFootballChannel(ch.dataset.url); }
+                return;
+            }
             if (zone === -1) { chipNav.ok(); return; }
             if (strips[zone] && strips[zone].isHero) { strips[zone].nav.ok(); return; }
             var m = strips[zone] && strips[zone].current();
